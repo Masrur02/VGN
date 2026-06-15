@@ -87,24 +87,34 @@ source setup_vgn.sh
 
 ## Foundation Model Checkpoints
 
-Create the checkpoint directory:
 
-```bash
-mkdir -p checkpoints
-```
+Download the following checkpoints:
 
-Download and place the following files inside:
+| Checkpoint | Description | Download |
+|------------|-------------|----------|
+| `groundingdino_swint_ogc.pth` | GroundingDINO Swin-T OGC | [Download](https://drive.google.com/file/d/1IRDykVmLKEBvlOgFhzsOPUkIch81vVnJ/view?usp=drive_link) |
+| `sam_vit_h_4b8939.pth` | Segment Anything ViT-H | [Download](https://drive.google.com/file/d/1E4Dc4i4URwtQ_OWZoUUZrIJQH3luywr1/view?usp=drive_link) |
+| `loftup_dinov2s.bin` | LoftUp DINOv2-S Weights | [Download](https://drive.google.com/file/d/1fv7MehHHU9smrxpcdz-hCfF0ffI8gp7G/view?usp=drive_link) |
+| `vgn_latest.pth` | Trained VGN Model (ROS2 Deployment) | [Download](https://drive.google.com/file/d/1ynbV_mK-FwXh240HoddhOyMPT9tpJAxM/view?usp=drive_link) |
+
+Place the downloaded files inside:
 
 ```text
 checkpoints/
 ├── groundingdino_swint_ogc.pth
 ├── sam_vit_h_4b8939.pth
-└── loftup_dinov2s.bin
+├── loftup_dinov2s.bin
+└── vgn_latest.pth
 ```
 
-These checkpoints are required for teacher generation and student training.
+### Usage
 
----
+| File | Required For |
+|--------|--------------|
+| `groundingdino_swint_ogc.pth` | Teacher generation |
+| `sam_vit_h_4b8939.pth` | Teacher generation |
+| `loftup_dinov2s.bin` | Student training |
+| `vgn_latest.pth` | ROS2 deployment / inference |
 
 ## Training
 
@@ -139,22 +149,7 @@ work_dirs/
 
 ---
 
-## Repository Structure
 
-```text
-VGN
-├── checkpoints/
-├── ros2_ws/
-├── third_party/
-│   ├── Grounded-Segment-Anything/
-│   └── loftup/
-├── training/
-│   └── VGN/
-├── requirements.txt
-└── setup_vgn.sh
-```
-
----
 
 ## ROS2 Deployment
 
