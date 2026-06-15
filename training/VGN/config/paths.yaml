@@ -1,0 +1,9 @@
+grounding_dino:
+  config: third_party/Grounded-Segment-Anything/GroundingDINO/groundingdino/config/GroundingDINO_SwinT_OGC.py
+  checkpoint: checkpoints/groundingdino_swint_ogc.pth
+
+sam:
+  checkpoint: checkpoints/sam_vit_h_4b8939.pth
+
+loftup:
+  checkpoint: checkpoints/loftup_dinov2s.bin

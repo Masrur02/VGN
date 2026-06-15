@@ -1,0 +1,5 @@
+task_name: rugd2rugd
+
+train_dataset: rugd
+val_dataset: rugd
+test_dataset: rugd

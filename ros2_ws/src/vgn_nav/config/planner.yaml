@@ -1,0 +1,34 @@
+experiment: rugd2rugd
+checkpoint: vgn_latest.pth
+
+topics:
+  image: /image_raw
+  goal: /goal_pose
+  pose: /map_pose
+  image_plan: /image_plan
+  costmap_vis: /costmap_vis
+  pixel_target: /vgn_target_pixel
+  goal_marker: /goal_marker
+
+camera:
+  fx: 1171.7619388002704
+  fy: 1173.8906676556844
+  cx: 907.8107928677373
+  cy: 593.1154949895571
+  orig_width: 1920.0
+  orig_height: 1080.0
+  height: 0.4
+
+runtime:
+  skip_rate: 3
+  goal_stop_dist: 0.5
+
+planner:
+  obstacle_thresh: 0.80
+  small_size: 64
+  lookahead_min: 5
+
+inflation:
+  obstacle_thresh: 0.70
+  radius: 4
+  gain: 0.4

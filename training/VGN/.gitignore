@@ -1,0 +1,67 @@
+# -----------------------------
+# Dataset / outputs
+# -----------------------------
+Mesh_VAL/
+work_dirs/
+outputs/
+logs/
+data/
+datasets/
+
+# -----------------------------
+# Model weights / checkpoints
+# -----------------------------
+*.pth
+*.pt
+*.ckpt
+*.onnx
+
+# -----------------------------
+# Python cache
+# -----------------------------
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# -----------------------------
+# Temporary / logs
+# -----------------------------
+*.log
+*.tmp
+*.out
+
+# -----------------------------
+# Environment / packages
+# -----------------------------
+.venv/
+env/
+venv/
+*.egg-info/
+pip-wheel-metadata/
+
+# -----------------------------
+# Jupyter / experiments
+# -----------------------------
+.ipynb_checkpoints/
+
+# -----------------------------
+# VS Code / IDE
+# -----------------------------
+.vscode/
+.idea/
+
+# -----------------------------
+# OS files
+# -----------------------------
+.DS_Store
+Thumbs.db
+
+# LoftUp outputs
+third_party/loftup/output_dir/
+
+# Tensorboard
+lightning_logs/
+
+# Event files
+events.out.tfevents*

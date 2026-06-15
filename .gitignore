@@ -1,0 +1,51 @@
+# Python
+
+**pycache**/
+*.pyc
+*.pyo
+*.egg-info/
+
+# ROS2
+
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Training outputs
+
+work_dirs/
+training/VGN/work_dirs/
+
+# Datasets
+
+datasets/
+Dataset/
+
+# Checkpoints
+
+checkpoints/*.pth
+checkpoints/*.pt
+checkpoints/*.bin
+checkpoints/*.ckpt
+
+!checkpoints/README.md
+
+# Editor
+
+.vscode/
+.idea/
+
+# Cache
+
+.cache/
+
+# Temporary
+
+*.tmp
+*.swp
+*~
+
+# Logs
+
+*.log
+
