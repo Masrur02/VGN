@@ -123,21 +123,21 @@ checkpoints/
 ```bash
 cd training/VGN
 
-python train.py \
+python3 train.py \
 --exp rugd2rugd
 ```
 
 ### Train on RELLIS
 
 ```bash
-python train.py \
+python3 train.py \
 --exp rugd2rellis
 ```
 
 ### Train on GOOSE
 
 ```bash
-python train.py \
+python3 train.py \
 --exp rugd2goose
 ```
 
