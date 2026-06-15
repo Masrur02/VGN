@@ -1,0 +1,6 @@
+[submodule "third_party/Grounded-Segment-Anything"]
+	path = third_party/Grounded-Segment-Anything
+	url = https://github.com/IDEA-Research/Grounded-Segment-Anything.git
+[submodule "third_party/loftup"]
+	path = third_party/loftup
+	url = https://github.com/andrehuang/loftup.git
