@@ -1,0 +1,160 @@
+# VGN: Value-Guided Navigation from RGB for Generalizable Robot Planning
+
+## Overview
+
+> Coming soon.
+
+---
+
+## Installation (Training)
+
+### Clone Repository
+
+```bash
+git clone --recursive https://github.com/Masrur02/VGN.git
+
+cd VGN
+```
+
+### Create Environment
+
+```bash
+conda create -n vgn python=3.10 -y
+
+conda activate vgn
+```
+
+### Install PyTorch
+
+```bash
+pip install \
+torch==2.5.1 \
+torchvision==0.20.1 \
+torchaudio==2.5.1 \
+--index-url https://download.pytorch.org/whl/cu121
+```
+
+### Install Python Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### Install Segment Anything
+
+```bash
+cd third_party/Grounded-Segment-Anything/segment_anything
+
+pip install -e .
+```
+
+### Install GroundingDINO
+
+GroundingDINO requires compiling custom CUDA operators. The repository has been tested with **PyTorch 2.5.1 + CUDA 12.1**.
+
+```bash
+cd third_party/Grounded-Segment-Anything/GroundingDINO
+
+pip install -e . --no-build-isolation -v
+```
+
+> **Note:** If the build process installs a different PyTorch version or the CUDA extension fails to compile, edit `pyproject.toml` and set:
+>
+> ```toml
+> [build-system]
+> requires = [
+>   "setuptools",
+>   "wheel",
+>   "torch==2.5.1"
+> ]
+> ```
+>
+> Then rerun:
+>
+> ```bash
+> pip install -e . --no-build-isolation -v
+> ```
+
+### Setup Environment Variables
+
+From the repository root:
+
+```bash
+source setup_vgn.sh
+```
+
+
+
+## Checkpoints
+
+Create the checkpoint directory:
+
+```bash
+mkdir -p checkpoints
+```
+
+Download and place the following files inside:
+
+```text
+checkpoints/
+├── groundingdino_swint_ogc.pth
+├── sam_vit_h_4b8939.pth
+├── loftup_dinov2s.bin
+└── vgn_latest.pth
+```
+
+---
+
+## Training
+
+### Train on RUGD
+
+```bash
+cd training/VGN
+
+python train.py \
+--exp rugd2rugd
+```
+
+### Train on RELLIS
+
+```bash
+python train.py \
+--exp rugd2rellis
+```
+
+### Train on GOOSE
+
+```bash
+python train.py \
+--exp rugd2goose
+```
+
+
+
+## Repository Structure
+
+```text
+VGN
+├── checkpoints/
+├── ros2_ws/
+├── third_party/
+│   ├── Grounded-Segment-Anything/
+│   └── loftup/
+├── training/
+│   └── VGN/
+├── requirements.txt
+└── setup_vgn.sh
+```
+
+---
+
+## ROS2 Deployment
+
+> Coming soon.
+
+---
+
+## Citation
+
+> Coming soon.
