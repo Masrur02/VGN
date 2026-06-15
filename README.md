@@ -53,7 +53,7 @@ pip install -e .
 GroundingDINO requires compiling custom CUDA operators. The repository has been tested with **PyTorch 2.5.1 + CUDA 12.1**.
 
 ```bash
-cd third_party/Grounded-Segment-Anything/GroundingDINO
+cd ../GroundingDINO
 
 pip install -e . --no-build-isolation -v
 ```
@@ -83,9 +83,9 @@ From the repository root:
 source setup_vgn.sh
 ```
 
+---
 
-
-## Checkpoints
+## Foundation Model Checkpoints
 
 Create the checkpoint directory:
 
@@ -99,9 +99,10 @@ Download and place the following files inside:
 checkpoints/
 ├── groundingdino_swint_ogc.pth
 ├── sam_vit_h_4b8939.pth
-├── loftup_dinov2s.bin
-└── vgn_latest.pth
+└── loftup_dinov2s.bin
 ```
+
+These checkpoints are required for teacher generation and student training.
 
 ---
 
@@ -130,15 +131,48 @@ python train.py \
 --exp rugd2goose
 ```
 
+Training outputs and checkpoints will be saved to:
+
+```text
+work_dirs/
+```
+
+---
+
+## Repository Structure
+
+```text
+VGN
+├── checkpoints/
+├── ros2_ws/
+├── third_party/
+│   ├── Grounded-Segment-Anything/
+│   └── loftup/
+├── training/
+│   └── VGN/
+├── requirements.txt
+└── setup_vgn.sh
+```
 
 ---
 
 ## ROS2 Deployment
 
-> Coming soon.
+### VGN Model Checkpoint
+
+Place a trained VGN model checkpoint inside:
+
+```text
+checkpoints/
+└── vgn_latest.pth
+```
+
+> Deployment instructions coming soon.
 
 ---
 
 ## Citation
 
-> Coming soon.
+```bibtex
+Coming soon.
+```
