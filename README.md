@@ -131,22 +131,6 @@ python train.py \
 ```
 
 
-
-## Repository Structure
-
-```text
-VGN
-├── checkpoints/
-├── ros2_ws/
-├── third_party/
-│   ├── Grounded-Segment-Anything/
-│   └── loftup/
-├── training/
-│   └── VGN/
-├── requirements.txt
-└── setup_vgn.sh
-```
-
 ---
 
 ## ROS2 Deployment
