@@ -1,8 +1,0 @@
-#!/bin/bash
-source /home/soicroot/miniconda3/etc/profile.d/conda.sh
-conda activate travlite
-
-cd /home/soicroot/Downloads/VGN_clean
-source setup_vgn.sh
-
-exec python ros2_ws/src/vgn_nav/vgn_nav/planner_node.py "$@"
