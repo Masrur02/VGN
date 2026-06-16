@@ -153,24 +153,9 @@ work_dirs/
 
 ## ROS2 Deployment
 
-For deployment on the Unitree Go2 robot (ROS2 Foxy + Jetson Orin), please refer to:
+For Unitree Go2 deployment, see:
 
-```text
-docs/ROS2_DEPLOYMENT.md
-```
-
-This document contains:
-
-- Jetson environment setup
-- PyTorch installation for JetPack 5.1.1
-- ROS2 workspace setup
-- VGN planner launch
-- Controller launch
-- Localization reset
-- Goal publishing
-- Troubleshooting
-
-## Citation
+➡️ **[ROS2 Deployment Guide](ROS2_DEPLOYMENT.md)**
 
 ```bibtex
 Coming soon.
