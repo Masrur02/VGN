@@ -153,18 +153,22 @@ work_dirs/
 
 ## ROS2 Deployment
 
-### VGN Model Checkpoint
-
-Place a trained VGN model checkpoint inside:
+For deployment on the Unitree Go2 robot (ROS2 Foxy + Jetson Orin), please refer to:
 
 ```text
-checkpoints/
-└── vgn_latest.pth
+docs/ROS2_DEPLOYMENT.md
 ```
 
-> Deployment instructions coming soon.
+This document contains:
 
----
+- Jetson environment setup
+- PyTorch installation for JetPack 5.1.1
+- ROS2 workspace setup
+- VGN planner launch
+- Controller launch
+- Localization reset
+- Goal publishing
+- Troubleshooting
 
 ## Citation
 
