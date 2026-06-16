@@ -417,8 +417,8 @@ class VGNNode(Node):
 
         self.count += 1
 
-        if self.count < self.skip_rate:
-            return
+        '''if self.count < self.skip_rate:
+            return'''
 
         self.count = 0
 
