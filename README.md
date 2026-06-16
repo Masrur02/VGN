@@ -157,6 +157,4 @@ For Unitree Go2 deployment, see:
 
 ➡️ **[ROS2 Deployment Guide](ROS2_DEPLOYMENT.md)**
 
-```bibtex
-Coming soon.
-```
+
