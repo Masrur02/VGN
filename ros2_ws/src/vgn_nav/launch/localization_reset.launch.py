@@ -8,8 +8,8 @@ def generate_launch_description():
 
         Node(
             package='vgn_nav',
-            executable='localization_reset',
-            name='localization_reset',
+            executable='reset_localization',
+            name='reset_localization',
             output='screen'
         ),
 
