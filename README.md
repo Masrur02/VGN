@@ -118,81 +118,25 @@ From the repository root:
 source setup_vgn.sh
 ```
 
----
+### Train VGN
 
-### Train on RUGD → RUGD
+Experiments are configured using YAML files in `training/VGN/config/exp/`.
 
 ```bash
 cd training/VGN
 
 python3 train.py \
---exp rugd2rugd
+--exp <experiment_name>
 ```
 
-### Train on RUGD → RELLIS
+For example:
 
 ```bash
 python3 train.py \
 --exp rugd2rellis
 ```
 
-### Train on RUGD → GOOSE
-
-```bash
-python3 train.py \
---exp rugd2goose
-```
-
-### Train on RUGD → NaviTrace
-
-```bash
-python3 train.py \
---exp rugd2navitrace
-```
-
-### Train on RUGD → Cityscapes
-
-```bash
-python3 train.py \
---exp rugd2cityscapes
-```
-
----
-
-### Train on RELLIS → RELLIS
-
-```bash
-python3 train.py \
---exp rellis2rellis
-```
-
-### Train on RELLIS → RUGD
-
-```bash
-python3 train.py \
---exp rellis2rugd
-```
-
-### Train on RELLIS → GOOSE
-
-```bash
-python3 train.py \
---exp rellis2goose
-```
-
-### Train on RELLIS → NaviTrace
-
-```bash
-python3 train.py \
---exp rellis2navitrace
-```
-
-### Train on RELLIS → Cityscapes
-
-```bash
-python3 train.py \
---exp rellis2cityscapes
-```
+The experiment name follows the `<train_dataset>2<validation_dataset>` convention (e.g., `rugd2rugd`, `rugd2rellis`, `rellis2goose`). To use a different train/validation pair, select the corresponding YAML configuration from `config/exp/`.
 
 ---
 
@@ -200,19 +144,25 @@ python3 train.py \
 
 Use `evaluation.py` to evaluate a trained checkpoint on a target dataset.
 
-For example, to evaluate a RELLIS-trained model on Cityscapes:
-
 ```bash
 cd training
 
+python3 -m VGN.evaluation \
+--exp <experiment_name> \
+--ckpt <checkpoint_path> \
+--val-dir <validation_dataset_path>
+```
+
+For example:
+
+```bash
 python3 -m VGN.evaluation \
 --exp rellis2cityscapes \
 --ckpt ../checkpoints/vgn_latest_rellis.pth \
 --val-dir VGN/Dataset/cityscapes/val
 ```
 
-For other source-target combinations, simply change `--exp`, `--ckpt`, and `--val-dir`.
-
+The evaluation results and metrics are automatically saved to the corresponding experiment output directory.
 
 ## ROS2 Deployment
 
