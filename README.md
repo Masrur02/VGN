@@ -88,7 +88,7 @@ Download the following checkpoints:
 | `sam_vit_h_4b8939.pth` | Segment Anything ViT-H | [Download](https://drive.google.com/file/d/1E4Dc4i4URwtQ_OWZoUUZrIJQH3luywr1/view?usp=drive_link) |
 | `loftup_dinov2s.bin` | LoftUp DINOv2-S Weights | [Download](https://drive.google.com/file/d/1fv7MehHHU9smrxpcdz-hCfF0ffI8gp7G/view?usp=drive_link) |
 | `vgn_latest_rugd.pth` | Trained VGN Model on RUGD (ROS2 Deployment) | [Download](https://drive.google.com/file/d/1ynbV_mK-FwXh240HoddhOyMPT9tpJAxM/view?usp=drive_link) |
-| `vgn_latest_rellis.pth` | Trained VGN Model on Rellis (ROS2 Deployment) | [Download](https://drive.google.com/file/d/1ynbV_mK-FwXh240HoddhOyMPT9tpJAxM/view?usp=sharing) |
+| `vgn_latest_rellis.pth` | Trained VGN Model on Rellis (ROS2 Deployment) | [Download](https://drive.google.com/file/d/1-cBhbHXvgCpaD7Ms1ONYHV-qfNeJkK-a/view?usp=sharing) |
 
 Place the downloaded files inside:
 
