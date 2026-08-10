@@ -1,591 +1,402 @@
-# ---- This code is for generating the Cross-environment generalization results -------
 
+"""
+Cross-dataset evaluation for VGN.
+
+Example:
+    cd training
+
+    python3 -m VGN.evaluation \
+        --exp rellis2cityscapes \
+        --ckpt ../checkpoints/vgn_latest_rellis.pth \
+        --val-dir VGN/Dataset/cityscapes/val
+"""
+
+import argparse
 import os
-import sys
-import cv2
-import torch
-import numpy as np
 
+import cv2
+import numpy as np
+import torch
 from tqdm import tqdm
 from torchvision import transforms
 
-# =========================================================
-# PATH FIX
-# =========================================================
+from .trainer import TravLiteTrainer
+from .utils.metrics import compute_full_metrics, compute_value_metrics
+
 
 CUR_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.abspath(os.path.join(CUR_DIR, "..", ".."))
 
-FU_ROOT = os.path.abspath(
-    os.path.join(CUR_DIR, "..")
-)
 
-sys.path.insert(0, FU_ROOT)
+def parse_args():
+    parser = argparse.ArgumentParser("VGN Cross-Dataset Evaluation")
 
-# =========================================================
-# IMPORTS
-# =========================================================
-
-from .trainer import TravLiteTrainer
-
-from .utils.metrics import (
-    compute_full_metrics,
-    compute_value_metrics
-)
-
-# =========================================================
-# CONFIG
-# =========================================================
-
-CKPT_PATH = "/home/soicroot/Downloads/test/VGN/work_dirs/vgn_latest_rellis.pth"
-
-VAL_DIR = "/home/soicroot/Downloads/test/VGN/training/VGN/Dataset/cityscapes/val"
-
-CACHE_DIR = "/home/soicroot/Downloads/test/VGN/training/VGN/Dataset/cityscapes/val/cityscapes_cache"
-
-SAVE_ROOT = "/home/soicroot/Downloads/test/VGN/rellis2cityscapes_eval_results"
-
-DATASET_NAME = "cityscapes"
-
-# =========================================================
-# LOAD MODEL
-# =========================================================
-
-def load_model(trainer, ckpt_path, device):
-
-    ckpt = torch.load(
-        ckpt_path,
-        map_location=device
+    parser.add_argument(
+        "--exp",
+        required=True,
+        help="Experiment name, e.g. rugd2rellis or rellis2cityscapes",
     )
 
-    trainer.trav_head.load_state_dict(
-        ckpt["trav_head"]
+    parser.add_argument(
+        "--ckpt",
+        required=True,
+        help="Path to trained VGN checkpoint",
     )
 
-    trainer.semantic_module.load_state_dict(
-        ckpt["semantic_module"]
+    parser.add_argument(
+        "--val-dir",
+        required=True,
+        help="Target dataset validation image directory",
     )
 
-    trainer.student_planner.load_state_dict(
-        ckpt["student_planner"]
+    parser.add_argument(
+        "--cache-dir",
+        default=None,
+        help="Optional cache directory. Default: <val-dir>/<target>_cache",
     )
+
+    parser.add_argument(
+        "--save-dir",
+        default=None,
+        help="Optional output directory. Default: <repo>/<exp>_eval_results",
+    )
+
+    return parser.parse_args()
+
+
+def load_model(trainer, ckpt_path):
+    ckpt = torch.load(ckpt_path, map_location=trainer.device)
+
+    trainer.trav_head.load_state_dict(ckpt["trav_head"])
+    trainer.semantic_module.load_state_dict(ckpt["semantic_module"])
+    trainer.student_planner.load_state_dict(ckpt["student_planner"])
 
     trainer.trav_head.eval()
-
     trainer.semantic_module.eval()
-
     trainer.student_planner.eval()
 
-    print(f"\nLoaded checkpoint:\n{ckpt_path}")
+    print(f"Loaded checkpoint: {ckpt_path}")
 
-# =========================================================
-# SAVE FUNCTIONS
-# =========================================================
 
-def save_trav_map(trav, save_path):
-
-    if isinstance(trav, torch.Tensor):
-        trav = trav.detach().cpu().numpy()
-
+def save_trav_map(trav, path):
     trav = np.squeeze(trav)
-
     trav = np.clip(trav, 0.0, 1.0)
 
-    heat = (trav * 255).astype(np.uint8)
+    heat = cv2.applyColorMap(
+        (trav * 255).astype(np.uint8),
+        cv2.COLORMAP_JET,
+    )
+
+    cv2.imwrite(path, heat)
+
+
+def save_value_map(value, path, goal, start=(1.0, 0.5)):
+    value = np.squeeze(value)
+    value = np.nan_to_num(value, nan=1.0, posinf=1.0)
+    value = np.clip(value, 0.0, 1.0)
 
     heat = cv2.applyColorMap(
-        heat,
-        cv2.COLORMAP_JET
+        ((1.0 - value) * 255).astype(np.uint8),
+        cv2.COLORMAP_JET,
     )
 
-    cv2.imwrite(save_path, heat)
+    h, w = heat.shape[:2]
 
-def draw_start_goal(img, start, goal):
+    sy, sx = int(start[0] * (h - 1)), int(start[1] * (w - 1))
+    gy, gx = int(goal[0] * (h - 1)), int(goal[1] * (w - 1))
 
-    H, W = img.shape[:2]
+    cv2.circle(heat, (sx, sy), 10, (0, 255, 0), -1)
+    cv2.circle(heat, (gx, gy), 10, (0, 0, 255), -1)
 
-    sy = int(start[0] * (H - 1))
-    sx = int(start[1] * (W - 1))
+    cv2.imwrite(path, heat)
 
-    gy = int(goal[0] * (H - 1))
-    gx = int(goal[1] * (W - 1))
-
-    cv2.circle(
-        img,
-        (sx, sy),
-        10,
-        (0, 255, 0),
-        -1
-    )
-
-    cv2.circle(
-        img,
-        (gx, gy),
-        10,
-        (0, 0, 255),
-        -1
-    )
-
-    return img
-
-def save_cost_vis(
-    cost_field,
-    save_path,
-    goal,
-    start=(1.0, 0.5)
-):
-
-    if isinstance(cost_field, torch.Tensor):
-        cost_field = cost_field.detach().cpu().numpy()
-
-    cost_field = np.squeeze(cost_field)
-
-    cost_field = np.nan_to_num(
-        cost_field,
-        nan=1.0,
-        posinf=1.0
-    )
-
-    cost_field = np.clip(
-        cost_field,
-        0.0,
-        1.0
-    )
-
-    vis = 1.0 - cost_field
-
-    heat = (vis * 255).astype(np.uint8)
-
-    heat = cv2.applyColorMap(
-        heat,
-        cv2.COLORMAP_JET
-    )
-
-    overlay = np.ascontiguousarray(
-        heat.copy()
-    )
-
-    overlay = draw_start_goal(
-        overlay,
-        start,
-        goal
-    )
-
-    cv2.imwrite(save_path, overlay)
-
-# =========================================================
-# MAIN
-# =========================================================
 
 @torch.no_grad()
-def run_evaluation():
+def run_evaluation(args):
 
-    # =====================================================
-    # MODEL
-    # =====================================================
+    # ---------------------------------------------------------
+    # Experiment setup
+    # ---------------------------------------------------------
 
-    trainer = TravLiteTrainer(
-    exp_cfg_path="VGN/config/exp/rellis2cityscapes.yaml"
+    if "2" not in args.exp:
+        raise ValueError(
+            "--exp must follow <source>2<target>, e.g. rugd2rellis"
         )
 
-    device = trainer.device
+    target_dataset = args.exp.split("2", 1)[1]
 
-    load_model(
-        trainer,
-        CKPT_PATH,
-        device
+    exp_cfg = os.path.join(
+        CUR_DIR,
+        "config",
+        "exp",
+        f"{args.exp}.yaml",
     )
 
-    # =====================================================
-    # OUTPUT DIRS
-    # =====================================================
+    if not os.path.isfile(exp_cfg):
+        raise FileNotFoundError(
+            f"Experiment config not found: {exp_cfg}"
+        )
 
-    rgb_dir         = os.path.join(SAVE_ROOT, "rgb")
-    trav_pred_dir   = os.path.join(SAVE_ROOT, "trav_pred")
-    trav_gt_dir     = os.path.join(SAVE_ROOT, "trav_gt")
-    value_pred_dir  = os.path.join(SAVE_ROOT, "value_pred")
-    value_gt_dir    = os.path.join(SAVE_ROOT, "value_gt")
+    val_dir = os.path.abspath(args.val_dir)
+    ckpt_path = os.path.abspath(args.ckpt)
 
-    os.makedirs(rgb_dir, exist_ok=True)
-    os.makedirs(trav_pred_dir, exist_ok=True)
-    os.makedirs(trav_gt_dir, exist_ok=True)
-    os.makedirs(value_pred_dir, exist_ok=True)
-    os.makedirs(value_gt_dir, exist_ok=True)
+    cache_dir = (
+        os.path.abspath(args.cache_dir)
+        if args.cache_dir
+        else os.path.join(val_dir, f"{target_dataset}_cache")
+    )
 
-    # =====================================================
-    # TRANSFORM
-    # =====================================================
+    save_root = (
+        os.path.abspath(args.save_dir)
+        if args.save_dir
+        else os.path.join(
+            PROJECT_ROOT,
+            f"{args.exp}_eval_results",
+        )
+    )
+
+    # ---------------------------------------------------------
+    # Model
+    # ---------------------------------------------------------
+
+    trainer = TravLiteTrainer(exp_cfg_path=exp_cfg)
+    device = trainer.device
+
+    load_model(trainer, ckpt_path)
+
+    # ---------------------------------------------------------
+    # Output directories
+    # ---------------------------------------------------------
+
+    output_dirs = {
+        "rgb": os.path.join(save_root, "rgb"),
+        "trav_pred": os.path.join(save_root, "trav_pred"),
+        "trav_gt": os.path.join(save_root, "trav_gt"),
+        "value_pred": os.path.join(save_root, "value_pred"),
+        "value_gt": os.path.join(save_root, "value_gt"),
+    }
+
+    for directory in output_dirs.values():
+        os.makedirs(directory, exist_ok=True)
+
+    # ---------------------------------------------------------
+    # Image transform
+    # ---------------------------------------------------------
 
     transform = transforms.Compose([
-
         transforms.ToPILImage(),
-
         transforms.Resize((224, 224)),
-
         transforms.ToTensor(),
-
         transforms.Normalize(
             mean=[0.485, 0.456, 0.406],
-            std=[0.229, 0.224, 0.225]
-        )
-
+            std=[0.229, 0.224, 0.225],
+        ),
     ])
 
-    # =====================================================
-    # IMAGE LIST
-    # =====================================================
+    images = sorted(
+        x for x in os.listdir(val_dir)
+        if x.lower().endswith((".png", ".jpg", ".jpeg"))
+    )
 
-    img_list = sorted(os.listdir(VAL_DIR))
-
-    img_list = [
-
-        x for x in img_list
-
-        if x.lower().endswith(
-            (".png", ".jpg", ".jpeg")
-        )
-
-    ]
-
-    print(f"\nTotal images: {len(img_list)}")
-
-    # =====================================================
-    # METRICS STORAGE
-    # =====================================================
+    print(f"\nExperiment : {args.exp}")
+    print(f"Target     : {target_dataset}")
+    print(f"Images     : {len(images)}")
+    print(f"Cache      : {cache_dir}")
+    print(f"Output     : {save_root}\n")
 
     all_preds = []
     all_gts = []
-
     all_value_preds = []
     all_value_gts = []
 
-    # =====================================================
-    # LOOP
-    # =====================================================
+    # ---------------------------------------------------------
+    # Evaluation
+    # ---------------------------------------------------------
 
-    for name in tqdm(
-        img_list,
-        desc=f"Evaluating {DATASET_NAME}"
-    ):
+    for name in tqdm(images, desc=f"Evaluating {target_dataset}"):
 
-        img_path = os.path.join(
-            VAL_DIR,
-            name
-        )
+        img_path = os.path.join(val_dir, name)
+        sample_id = os.path.splitext(name)[0]
 
-        img_name = os.path.splitext(name)[0]
+        sample_cache = os.path.join(cache_dir, sample_id)
 
-        cache_sample_dir = os.path.join(
-            CACHE_DIR,
-            img_name
-        )
+        trav_path = os.path.join(sample_cache, "trav.npy")
+        goal_path = os.path.join(sample_cache, "goal.npy")
+        value_path = os.path.join(sample_cache, "value.npy")
 
-        # =================================================
-        # CHECK CACHE
-        # =================================================
-
-        if not os.path.exists(cache_sample_dir):
-
-            print(f"[WARN] Missing cache: {img_name}")
-
-            continue
-
-        trav_path = os.path.join(
-            cache_sample_dir,
-            "trav.npy"
-        )
-
-        goal_path = os.path.join(
-            cache_sample_dir,
-            "goal.npy"
-        )
-
-        value_path = os.path.join(
-            cache_sample_dir,
-            "value.npy"
-        )
-
-        if (
-            not os.path.exists(trav_path)
-            or not os.path.exists(goal_path)
-            or not os.path.exists(value_path)
+        if not all(
+            os.path.isfile(p)
+            for p in (trav_path, goal_path, value_path)
         ):
-
-            print(f"[WARN] Missing npy: {img_name}")
-
             continue
 
-        # =================================================
-        # LOAD IMAGE
-        # =================================================
-
+        # RGB
         img_bgr = cv2.imread(img_path)
 
-        img_rgb = cv2.cvtColor(
-            img_bgr,
-            cv2.COLOR_BGR2RGB
+        if img_bgr is None:
+            continue
+
+        img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+
+        img_tensor = (
+            transform(img_rgb)
+            .unsqueeze(0)
+            .to(device)
         )
 
-        img_tensor = transform(
-            img_rgb
-        ).unsqueeze(0).to(device)
+        # Ground truth
+        trav_gt = np.load(trav_path).astype(np.float32)
 
-        # =================================================
-        # LOAD GT CACHE
-        # =================================================
-
-        trav_gt_np = np.load(
-            trav_path
-        ).astype(np.float32)
-
-        goal_np = np.load(
-            goal_path
-        ).astype(np.float32).reshape(-1)
-
-        value_gt_np = np.load(
-            value_path
-        ).astype(np.float32)
-
-        # =================================================
-        # STUDENT TRAV
-        # =================================================
-
-        _, _, hr_feats = trainer.loftup(
-            img_tensor
+        goal = (
+            np.load(goal_path)
+            .astype(np.float32)
+            .reshape(-1)
         )
 
-        hr_feats = hr_feats.detach()
+        value_gt = np.load(value_path).astype(np.float32)
+
+        # Traversability prediction
+        _, _, hr_feats = trainer.loftup(img_tensor)
 
         sem_out = trainer.semantic_module(
-            hr_feats
+            hr_feats.detach()
         )
 
-        F_proj = (
+        features = (
             sem_out[0]
             if isinstance(sem_out, tuple)
             else sem_out
         )
 
         trav_pred = torch.sigmoid(
-
             trainer.trav_head(
-                F_proj,
-                out_size=(224, 224)
+                features,
+                out_size=(224, 224),
             )
-
         )
 
-        # =================================================
-        # VALUE PRED
-        # =================================================
-
-        costmap = 1.0 - trav_pred
-
-        goal_t = torch.from_numpy(
-            goal_np
-        ).unsqueeze(0).float().to(device)
+        # Value prediction
+        goal_t = (
+            torch.from_numpy(goal)
+            .unsqueeze(0)
+            .float()
+            .to(device)
+        )
 
         start_t = torch.tensor(
             [[1.0, 0.5]],
             dtype=torch.float32,
-            device=device
+            device=device,
         )
 
         value_pred = trainer.student_planner(
-            cost_map=costmap,
+            cost_map=1.0 - trav_pred,
             start=start_t,
-            goal=goal_t
+            goal=goal_t,
         )
 
-        # =================================================
-        # TO NUMPY
-        # =================================================
+        trav_pred_np = trav_pred[0, 0].cpu().numpy()
+        value_pred_np = value_pred[0, 0].cpu().numpy()
 
-        trav_pred_np = (
-            trav_pred[0, 0]
-            .cpu()
-            .numpy()
-        )
-
-        value_pred_np = (
-            value_pred[0, 0]
-            .cpu()
-            .numpy()
-        )
-
-        # =================================================
-        # SAVE RGB
-        # =================================================
-
+        # Save visualizations
         cv2.imwrite(
-
             os.path.join(
-                rgb_dir,
-                f"{img_name}.png"
+                output_dirs["rgb"],
+                f"{sample_id}.png",
             ),
-
-            img_bgr
-
+            img_bgr,
         )
 
-        # =================================================
-        # SAVE TRAV
-        # =================================================
-
         save_trav_map(
-
             trav_pred_np,
-
             os.path.join(
-                trav_pred_dir,
-                f"{img_name}.png"
-            )
-
+                output_dirs["trav_pred"],
+                f"{sample_id}.png",
+            ),
         )
 
         save_trav_map(
-
-            trav_gt_np,
-
+            trav_gt,
             os.path.join(
-                trav_gt_dir,
-                f"{img_name}.png"
-            )
-
+                output_dirs["trav_gt"],
+                f"{sample_id}.png",
+            ),
         )
 
-        # =================================================
-        # SAVE VALUE
-        # =================================================
-
-        save_cost_vis(
-
+        save_value_map(
             value_pred_np,
-
             os.path.join(
-                value_pred_dir,
-                f"{img_name}.png"
+                output_dirs["value_pred"],
+                f"{sample_id}.png",
             ),
-
-            goal_np
-
+            goal,
         )
 
-        save_cost_vis(
-
-            value_gt_np,
-
+        save_value_map(
+            value_gt,
             os.path.join(
-                value_gt_dir,
-                f"{img_name}.png"
+                output_dirs["value_gt"],
+                f"{sample_id}.png",
             ),
-
-            goal_np
-
+            goal,
         )
 
-        # =================================================
-        # STORE METRICS
-        # =================================================
-
+        # Metrics
         all_preds.append(
-
-            torch.from_numpy(
-                trav_pred_np
-            ).unsqueeze(0).unsqueeze(0)
-
+            torch.from_numpy(trav_pred_np)[None, None]
         )
 
         all_gts.append(
-
-            torch.from_numpy(
-                trav_gt_np
-            ).unsqueeze(0).unsqueeze(0)
-
+            torch.from_numpy(trav_gt)[None, None]
         )
 
         all_value_preds.append(
-
-            torch.from_numpy(
-                value_pred_np
-            ).unsqueeze(0).unsqueeze(0)
-
+            torch.from_numpy(value_pred_np)[None, None]
         )
 
         all_value_gts.append(
-
-            torch.from_numpy(
-                value_gt_np
-            ).unsqueeze(0).unsqueeze(0)
-
+            torch.from_numpy(value_gt)[None, None]
         )
 
-    # =====================================================
-    # CONCAT
-    # =====================================================
+    if not all_preds:
+        raise RuntimeError(
+            "No valid evaluation samples found. "
+            "Check --val-dir and cache directory."
+        )
 
-    all_preds = torch.cat(all_preds, dim=0)
-
-    all_gts = torch.cat(all_gts, dim=0)
-
-    all_value_preds = torch.cat(
-        all_value_preds,
-        dim=0
-    )
-
-    all_value_gts = torch.cat(
-        all_value_gts,
-        dim=0
-    )
-
-    # =====================================================
-    # METRICS
-    # =====================================================
+    # ---------------------------------------------------------
+    # Final metrics
+    # ---------------------------------------------------------
 
     metrics = compute_full_metrics(
-        all_preds,
-        all_gts
+        torch.cat(all_preds),
+        torch.cat(all_gts),
     )
 
-    value_metrics = compute_value_metrics(
-        all_value_preds,
-        all_value_gts
+    metrics.update(
+        compute_value_metrics(
+            torch.cat(all_value_preds),
+            torch.cat(all_value_gts),
+        )
     )
 
-    metrics.update(value_metrics)
+    print("\n========== FINAL METRICS ==========")
 
-    # =====================================================
-    # PRINT
-    # =====================================================
-
-    print("\n====================================")
-    print("FINAL METRICS")
-    print("====================================\n")
-
-    for k, v in metrics.items():
-
-        print(f"{k}: {v}")
-
-    # =====================================================
-    # SAVE METRICS
-    # =====================================================
+    for key, value in metrics.items():
+        print(f"{key}: {value}")
 
     metrics_path = os.path.join(
-        SAVE_ROOT,
-        "metrics.txt"
+        save_root,
+        "metrics.txt",
     )
 
     with open(metrics_path, "w") as f:
+        for key, value in metrics.items():
+            f.write(f"{key}: {value}\n")
 
-        for k, v in metrics.items():
+    print(f"\nResults saved to: {save_root}")
 
-            f.write(f"{k}: {v}\n")
-
-    print(f"\nSaved metrics to:\n{metrics_path}")
-
-# =========================================================
-# RUN
-# =========================================================
 
 if __name__ == "__main__":
+    run_evaluation(parse_args())
 
-    run_evaluation()
