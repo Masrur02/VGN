@@ -75,15 +75,7 @@ pip install -e . --no-build-isolation -v
 > pip install -e . --no-build-isolation -v
 > ```
 
-### Setup Environment Variables
 
-From the repository root:
-
-```bash
-source setup_vgn.sh
-```
-
----
 
 ## Foundation Model Checkpoints
 
@@ -118,7 +110,17 @@ checkpoints/
 
 ## Training
 
-### Train on RUGD
+### Setup Environment Variables
+
+From the repository root:
+
+```bash
+source setup_vgn.sh
+```
+
+---
+
+### Train on RUGD → RUGD
 
 ```bash
 cd training/VGN
@@ -127,28 +129,89 @@ python3 train.py \
 --exp rugd2rugd
 ```
 
-### Train on RELLIS
+### Train on RUGD → RELLIS
 
 ```bash
 python3 train.py \
 --exp rugd2rellis
 ```
 
-### Train on GOOSE
+### Train on RUGD → GOOSE
 
 ```bash
 python3 train.py \
 --exp rugd2goose
 ```
 
-Training outputs and checkpoints will be saved to:
+### Train on RUGD → NaviTrace
 
-```text
-work_dirs/
+```bash
+python3 train.py \
+--exp rugd2navitrace
+```
+
+### Train on RUGD → Cityscapes
+
+```bash
+python3 train.py \
+--exp rugd2cityscapes
 ```
 
 ---
 
+### Train on RELLIS → RELLIS
+
+```bash
+python3 train.py \
+--exp rellis2rellis
+```
+
+### Train on RELLIS → RUGD
+
+```bash
+python3 train.py \
+--exp rellis2rugd
+```
+
+### Train on RELLIS → GOOSE
+
+```bash
+python3 train.py \
+--exp rellis2goose
+```
+
+### Train on RELLIS → NaviTrace
+
+```bash
+python3 train.py \
+--exp rellis2navitrace
+```
+
+### Train on RELLIS → Cityscapes
+
+```bash
+python3 train.py \
+--exp rellis2cityscapes
+```
+
+---
+
+## Cross-Dataset Evaluation
+
+Use `evaluation.py` to evaluate a trained checkpoint on a target dataset.
+
+For example, to evaluate a RELLIS-trained model on Cityscapes:
+
+```bash
+cd training
+
+python3 -m VGN.evaluation \
+--exp rellis2cityscapes \
+--ckpt ../checkpoints/vgn_latest_rellis.pth \
+--val-dir VGN/Dataset/cityscapes/val
+```
+
+For other source-target combinations, simply change `--exp`, `--ckpt`, and `--val-dir`.
 
 
 ## ROS2 Deployment
