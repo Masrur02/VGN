@@ -1,0 +1,5 @@
+task_name: rellis2rugd
+
+train_dataset: rellis
+val_dataset: rugd
+test_dataset: rugd

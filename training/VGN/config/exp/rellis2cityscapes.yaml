@@ -1,0 +1,5 @@
+task_name: rellis2cityscapes
+
+train_dataset: rellis
+val_dataset: cityscapes
+test_dataset: cityscapes

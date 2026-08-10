@@ -1,0 +1,5 @@
+task_name: rellis2goose
+
+train_dataset: rellis
+val_dataset: goose
+test_dataset: goose

@@ -1,0 +1,5 @@
+task_name: rugd2cityscapes
+
+train_dataset: rugd
+val_dataset: cityscapes
+test_dataset: cityscapes

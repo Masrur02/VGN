@@ -51,6 +51,7 @@ class GroundedSAMTeacher:
             "mulch. sand. snow. mud. shrub. . "
             "tree. root. stone. rock. boulder. leaves. building. fence. pole. car. person. water. sky. bush. bushes. cloud.  "
         )
+        
 
     # ------------------------------------------------
     def _range_map(self, phrase, prob):
@@ -63,8 +64,8 @@ class GroundedSAMTeacher:
             a, b = 0.3, 0.5
         else:
             return 0
-
         return a + prob * (b - a)
+    
 
     # ------------------------------------------------
     def _get_boxes_trav(self, image_tensor, caption,

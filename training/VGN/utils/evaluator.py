@@ -128,7 +128,7 @@ def evaluate_with_cache(trainer, val_loader, device):
         '''hr_feats = trainer._extract_dino_feats(imgs_norm)
         hr_feats = trainer.proj(hr_feats)'''
 
-        hr_feats = trainer._extract_resnet_feats(imgs_norm)
+        #hr_feats = trainer._extract_resnet_feats(imgs_norm)
         #-------------------------------------
         sem_out = trainer.semantic_module(hr_feats.detach())
         F_proj = sem_out[0] if isinstance(sem_out, tuple) else sem_out
