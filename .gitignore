@@ -18,7 +18,7 @@ training/VGN/work_dirs/
 /evaluation_results/
 # Datasets
 
-datasets/
+
 Dataset/
 
 # Checkpoints
