@@ -6,7 +6,6 @@ work_dirs/
 outputs/
 logs/
 data/
-datasets/
 
 # -----------------------------
 # Model weights / checkpoints

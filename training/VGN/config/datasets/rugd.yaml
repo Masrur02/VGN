@@ -1,0 +1,42 @@
+name: rugd
+root: /home/soicroot/Downloads/test/VGN/training/VGN/Dataset/RUGD
+
+num_workers: 2
+
+# ---------- pipelines ----------
+train_pipeline:
+  - type: Resize
+    size: [224,224]
+  - type: ToTensor
+  - type: Normalize
+    mean: [0.485, 0.456, 0.406]
+    std:  [0.229, 0.224, 0.225]
+
+val_pipeline:
+  - type: Resize
+    size: [224,224]
+  - type: ToTensor
+  - type: Normalize
+    mean: [0.485, 0.456, 0.406]
+    std:  [0.229, 0.224, 0.225]
+
+test_pipeline:
+  - type: Resize
+    size: [224,224]
+  - type: ToTensor
+  - type: Normalize
+    mean: [0.485, 0.456, 0.406]
+    std:  [0.229, 0.224, 0.225]
+
+# ---------- loader ----------
+train:
+  batch_size: 2
+  shuffle: true
+
+val:
+  batch_size: 2
+  shuffle: false
+
+test:
+  batch_size: 2
+  shuffle: false
