@@ -87,7 +87,8 @@ Download the following checkpoints:
 | `groundingdino_swint_ogc.pth` | GroundingDINO Swin-T OGC | [Download](https://drive.google.com/file/d/1IRDykVmLKEBvlOgFhzsOPUkIch81vVnJ/view?usp=drive_link) |
 | `sam_vit_h_4b8939.pth` | Segment Anything ViT-H | [Download](https://drive.google.com/file/d/1E4Dc4i4URwtQ_OWZoUUZrIJQH3luywr1/view?usp=drive_link) |
 | `loftup_dinov2s.bin` | LoftUp DINOv2-S Weights | [Download](https://drive.google.com/file/d/1fv7MehHHU9smrxpcdz-hCfF0ffI8gp7G/view?usp=drive_link) |
-| `vgn_latest.pth` | Trained VGN Model (ROS2 Deployment) | [Download](https://drive.google.com/file/d/1ynbV_mK-FwXh240HoddhOyMPT9tpJAxM/view?usp=drive_link) |
+| `vgn_latest_rugd.pth` | Trained VGN Model on RUGD (ROS2 Deployment) | [Download](https://drive.google.com/file/d/1ynbV_mK-FwXh240HoddhOyMPT9tpJAxM/view?usp=drive_link) |
+| `vgn_latest_rellis.pth` | Trained VGN Model on Rellis (ROS2 Deployment) | [Download](https://drive.google.com/file/d/1ynbV_mK-FwXh240HoddhOyMPT9tpJAxM/view?usp=sharing) |
 
 Place the downloaded files inside:
 
@@ -96,7 +97,8 @@ checkpoints/
 ├── groundingdino_swint_ogc.pth
 ├── sam_vit_h_4b8939.pth
 ├── loftup_dinov2s.bin
-└── vgn_latest.pth
+└── vgn_latest_rugd.pth
+└── vgn_latest_rellis.pth
 ```
 
 ### Usage
@@ -106,7 +108,8 @@ checkpoints/
 | `groundingdino_swint_ogc.pth` | Teacher generation |
 | `sam_vit_h_4b8939.pth` | Teacher generation |
 | `loftup_dinov2s.bin` | Student training |
-| `vgn_latest.pth` | ROS2 deployment / inference |
+| `vgn_latest_rugd.pth` | ROS2 deployment / inference |
+| `vgn_latest_rellis.pth` | ROS2 deployment / inference |
 
 ## Training
 
