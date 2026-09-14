@@ -1,4 +1,5 @@
 experiment: rugd2rugd
+
 checkpoint: vgn_latest.pth
 
 topics:
@@ -15,8 +16,10 @@ camera:
   fy: 1173.8906676556844
   cx: 907.8107928677373
   cy: 593.1154949895571
+
   orig_width: 1920.0
   orig_height: 1080.0
+
   height: 0.4
 
 runtime:
@@ -26,9 +29,9 @@ runtime:
 planner:
   obstacle_thresh: 0.80
   small_size: 64
-  lookahead_min: 5
+  lookahead_min: 10
 
 inflation:
-  obstacle_thresh: 0.70
-  radius: 4
+  obstacle_thresh: 0.80
+  radius: 5
   gain: 0.4
