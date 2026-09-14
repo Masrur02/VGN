@@ -19,7 +19,6 @@ from rclpy.qos import qos_profile_sensor_data
 
 from sensor_msgs.msg import Image
 from geometry_msgs.msg import PoseStamped, Point
-from visualization_msgs.msg import Marker
 
 
 # ================= PATH =================
@@ -29,7 +28,6 @@ if VGN_ROOT is None:
     raise RuntimeError("Please source setup_vgn.sh first")
 
 VGN_ROOT = Path(VGN_ROOT)
-
 sys.path.insert(0, str(VGN_ROOT / "training"))
 
 from VGN.trainer import TravLiteTrainer, DEFAULT_CFG
@@ -53,8 +51,8 @@ def load_planner_cfg():
         return yaml.safe_load(f)
 
 
-# ================= DEBUG =================
-DEBUG = True
+# Set True only when detailed console diagnostics are needed.
+DEBUG = False
 
 
 # ================= UTILS =================
@@ -62,10 +60,9 @@ MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
-def fast_preprocess(img_rgb):
-    """Current preprocessing logic: resize any RGB frame to 224x224."""
-    img = cv2.resize(img_rgb, (224, 224))
-    img = img.astype(np.float32) / 255.0
+def fast_preprocess_224(img_rgb_224):
+    """Normalize an RGB image that has already been resized to 224x224."""
+    img = img_rgb_224.astype(np.float32) / 255.0
     img = (img - MEAN) / STD
     img = np.transpose(img, (2, 0, 1))
     return torch.from_numpy(img).unsqueeze(0)
@@ -86,14 +83,13 @@ def rosimg_to_cv2(msg):
         img = img.reshape(msg.height, msg.width)
         return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
 
-    # Preserve the original fallback behavior for 3-channel images.
     return img.reshape(msg.height, msg.width, 3)
 
 
 def yaw_from_quat(q):
     return math.atan2(
         2.0 * (q.w * q.z + q.x * q.y),
-        1.0 - 2.0 * (q.y * q.y + q.z * q.z)
+        1.0 - 2.0 * (q.y * q.y + q.z * q.z),
     )
 
 
@@ -125,25 +121,48 @@ def smooth_path(path, weight=0.5, iters=50):
 
     return new_path
 
-
-# ================= CURRENT PLANNER =================
 class ValuePlanner:
     """
-    Current 224x224 A* planner transplanted from the latest node.
+    A* planner with the same cost formulation used in simulation:
 
-    Actual current implementation behavior is preserved:
-      - hard obstacles come from traversability
-      - g(n) accumulates geometric + learned CTG + clearance + temporal cost
-      - h(n) is Euclidean distance to the requested goal
-      - if the exact goal is unavailable, return the closest reachable endpoint
+      g(n) = geometric travel
+             + lambda_V * learned CTG
+             + lambda_C * clearance cost
+             + lambda_P * temporal path-consistency cost
 
-    heuristic_gain is retained for compatibility with the current constructor,
-    although the current implementation does not multiply h(n) by it.
+      h(n) = Euclidean distance to the requested goal.
+
+    Hard obstacles come from the traversability threshold. If the exact goal
+    is blocked or disconnected, the planner returns the reachable endpoint
+    closest to the requested goal, using CTG to break equal-distance ties.
+
+    For real-robot deployment, this planner is called on a smaller search grid
+    (64x64 by default). The learned traversability and CTG representations are
+    still predicted at 224x224 and are downsampled only for A* search.
     """
 
-    def __init__(self, trav_thresh=0.45, heuristic_gain=2.5, logger=None):
+    def __init__(
+        self,
+        trav_thresh=0.40,
+        ctg_weight=3.0,
+        clearance_weight=4.0,
+        temporal_weight=0.2,
+        clearance_radius=25.0,
+        smoothing_iterations=50,
+        native_resolution=224,
+        logger=None,
+    ):
         self.trav_thresh = float(trav_thresh)
-        self.heuristic_gain = float(heuristic_gain)
+        self.ctg_weight = float(ctg_weight)
+        self.clearance_weight = float(clearance_weight)
+        self.temporal_weight = float(temporal_weight)
+
+        # This radius is specified in native 224x224 image-space pixels.
+        # It is scaled automatically when A* runs on a smaller grid.
+        self.clearance_radius_native = float(clearance_radius)
+        self.native_resolution = float(native_resolution)
+
+        self.smoothing_iterations = int(smoothing_iterations)
         self.logger = logger
 
         self.dirs = [
@@ -158,9 +177,11 @@ class ValuePlanner:
         ]
 
     def _info(self, msg):
+        if not DEBUG:
+            return
         if self.logger is not None:
             self.logger.info(msg)
-        elif DEBUG:
+        else:
             print(msg)
 
     def _warn(self, msg):
@@ -183,13 +204,14 @@ class ValuePlanner:
                 temporal_cost = cv2.resize(
                     temporal_cost,
                     (W, H),
-                    interpolation=cv2.INTER_LINEAR
+                    interpolation=cv2.INTER_LINEAR,
                 ).astype(np.float32)
+
             temporal_cost = np.nan_to_num(
                 temporal_cost,
                 nan=0.0,
                 posinf=1.0,
-                neginf=0.0
+                neginf=0.0,
             )
             temporal_cost = np.clip(temporal_cost, 0.0, 1.0)
 
@@ -208,8 +230,14 @@ class ValuePlanner:
         free_u8 = (~obstacle).astype(np.uint8)
         dist_to_obs = cv2.distanceTransform(free_u8, cv2.DIST_L2, 5)
 
-        # Current value from latest planner.
-        clearance_radius = 25.0
+        # Preserve the same spatial proportion as radius=25 at 224x224.
+        clearance_radius = (
+            self.clearance_radius_native
+            * float(W)
+            / self.native_resolution
+        )
+        clearance_radius = max(clearance_radius, 1e-6)
+
         clearance_cost = np.exp(
             -(dist_to_obs ** 2) / (2.0 * clearance_radius ** 2)
         ).astype(np.float32)
@@ -275,11 +303,6 @@ class ValuePlanner:
         best_goal_dist = math.hypot(sy - gy, sx - gx)
         best_ctg = float(np.clip(ctg_map[sy, sx], 0.0, 1.0))
 
-        # Current planner weights.
-        ctg_weight = 3.0
-        clearance_weight = 4.0
-        temporal_weight = 0.2
-
         # 6. A* SEARCH
         while pq:
             _, g_current, y, x = heapq.heappop(pq)
@@ -329,9 +352,9 @@ class ValuePlanner:
                 tentative_g = (
                     g_current
                     + step_cost
-                    + ctg_weight * cell_ctg
-                    + clearance_weight * cell_clearance
-                    + temporal_weight * cell_temporal
+                    + self.ctg_weight * cell_ctg
+                    + self.clearance_weight * cell_clearance
+                    + self.temporal_weight * cell_temporal
                 )
 
                 if tentative_g >= g_score[ny, nx]:
@@ -340,6 +363,7 @@ class ValuePlanner:
                 g_score[ny, nx] = tentative_g
                 parent[(ny, nx)] = (y, x)
 
+                # Same Euclidean A* heuristic as simulation.
                 h = math.hypot(ny - gy, nx - gx)
                 f = tentative_g + h
                 heapq.heappush(pq, (f, tentative_g, ny, nx))
@@ -350,12 +374,12 @@ class ValuePlanner:
                 "[VGN_DEBUG] A* FULL PATH SUCCESS: "
                 "expanded={} endpoint={} ctg_weight={:.2f}, "
                 "clearance_weight={:.2f}, temporal_weight={:.2f}, "
-                "clearance_radius={:.1f}".format(
+                "clearance_radius_grid={:.2f}".format(
                     expanded,
                     best_node,
-                    ctg_weight,
-                    clearance_weight,
-                    temporal_weight,
+                    self.ctg_weight,
+                    self.clearance_weight,
+                    self.temporal_weight,
                     clearance_radius,
                 )
             )
@@ -394,8 +418,11 @@ class ValuePlanner:
             )
         )
 
-        # Preserved from the latest planner implementation.
-        path = smooth_path(path)
+        path = smooth_path(
+            path,
+            weight=0.5,
+            iters=self.smoothing_iterations,
+        )
         return path
 
 
@@ -408,145 +435,103 @@ class VGNNode(Node):
         self.cfg = load_planner_cfg()
         topics = self.cfg["topics"]
 
-        # Current-planner settings are intentionally separate from the old
-        # planner.* keys so old value-map thresholds do not change new behavior.
-        current_cfg = self.cfg.get("current_planner", {})
-        self.trav_thresh = float(current_cfg.get("trav_thresh", 0.40))
-        self.safe_goal_thresh = float(current_cfg.get("safe_goal_thresh", 0.45))
-        self.temporal_corridor_radius = float(
-            current_cfg.get("temporal_corridor_radius", 30.0)
-        )
-        self.lookahead_min = int(current_cfg.get("lookahead_min", 10))
-        self.ctg_inflation_obstacle_thresh = float(
-            current_cfg.get("ctg_inflation_obstacle_thresh", 0.80)
-        )
-        self.ctg_inflation_radius = float(
-            current_cfg.get("ctg_inflation_radius", 5.0)
-        )
-        self.ctg_inflation_gain = float(
-            current_cfg.get("ctg_inflation_gain", 0.40)
-        )
-
+        # ---------------- Planner parameters ----------------
+        planner_cfg = self.cfg.get("planner", {})
+        inflation_cfg = self.cfg.get("inflation", {})
         runtime_cfg = self.cfg.get("runtime", {})
-        self.skip_rate = int(runtime_cfg.get("skip_rate", 3))
+        camera_cfg = self.cfg.get("camera", {})
+
+        # Learned traversability and CTG remain 224x224.
+        # Only A* search is performed on this smaller grid.
+        self.planner_size = int(planner_cfg.get("small_size", 64))
+        self.trav_thresh = float(planner_cfg.get("trav_thresh", 0.40))
+        self.safe_goal_thresh = float(planner_cfg.get("safe_goal_thresh", 0.45))
+        self.ctg_weight = float(planner_cfg.get("ctg_weight", 3.0))
+        self.clearance_weight = float(planner_cfg.get("clearance_weight", 4.0))
+        self.temporal_weight = float(planner_cfg.get("temporal_weight", 0.2))
+        self.clearance_radius = float(planner_cfg.get("clearance_radius", 25.0))
+        self.temporal_corridor_radius = float(
+            planner_cfg.get("temporal_corridor_radius", 30.0)
+        )
+        self.smoothing_iterations = int(
+            planner_cfg.get("smoothing_iterations", 50)
+        )
+        self.lookahead_min = int(planner_cfg.get("lookahead_min", 10))
+
+        self.ctg_inflation_obstacle_thresh = float(
+            inflation_cfg.get("obstacle_thresh", 0.80)
+        )
+        self.ctg_inflation_radius = float(inflation_cfg.get("radius", 5.0))
+        self.ctg_inflation_gain = float(inflation_cfg.get("gain", 0.40))
+
+        self.skip_rate = max(1, int(runtime_cfg.get("skip_rate", 1)))
         self.goal_stop_dist = float(runtime_cfg.get("goal_stop_dist", 0.5))
 
-        camera_cfg = self.cfg.get("camera", {})
         self.camera_frame = str(camera_cfg.get("frame_id", "go2_camera"))
         self.world_frame = str(self.cfg.get("world_frame", "map"))
 
-        # ==========================================
-        # SUBSCRIBERS -- preserve old ROS2 template
-        # ==========================================
+        # ---------------- Subscribers ----------------
         self.image_sub = self.create_subscription(
             Image,
             topics["image"],
             self.image_callback,
-            qos_profile_sensor_data
+            qos_profile_sensor_data,
         )
-
         self.goal_sub = self.create_subscription(
             PoseStamped,
             topics["goal"],
             self.goal_callback,
-            1
+            1,
         )
-
         self.pose_sub = self.create_subscription(
             PoseStamped,
             topics["pose"],
             self.pose_callback,
-            1
+            1,
         )
 
-        # ==========================================
-        # PUBLISHERS -- template + current outputs
-        # ==========================================
-        self.img_pub = self.create_publisher(
-            Image,
-            topics["image_plan"],
-            1
-        )
-
-        self.costmap_pub = self.create_publisher(
-            Image,
-            topics["costmap_vis"],
-            1
-        )
-
+        # ---------------- Publishers ----------------
+        # Navigation output used by the controller.
         self.pixel_target_pub = self.create_publisher(
             Point,
             topics["pixel_target"],
-            1
+            1,
         )
 
-        self.goal_pub = self.create_publisher(
-            Marker,
-            topics["goal_marker"],
-            1
-        )
-
-        # New/current publishers. Existing planner.yaml does not need these keys;
-        # the current ROS1 topic names are used as defaults.
-        self.trav_pub = self.create_publisher(
+        # Public visualization outputs.
+        self.costmap_pub = self.create_publisher(
             Image,
-            topics.get("visual_traversability", "/visual_traversability"),
-            1
+            topics["costmap_vis"],
+            1,
         )
-
-        self.binary_goal_pub = self.create_publisher(
+        self.img_pub = self.create_publisher(
             Image,
-            topics.get("binary_goal_vis", "/vgn_binary_goal_vis"),
-            1
+            topics["image_plan"],
+            1,
         )
 
-        self.start_pub = self.create_publisher(
-            Marker,
-            topics.get("start_marker", "/start_marker"),
-            1
-        )
+        # Traversability is intentionally NOT published. It remains an
+        # internal representation used by safe-goal selection and A*.
 
-        self.traj_pub = self.create_publisher(
-            Marker,
-            topics.get("robot_traj", "/robot_traj"),
-            1
-        )
-
-        # ==========================================
-        # STATE VARIABLES
-        # ==========================================
-        self.goal_msg = None
+        # ---------------- State ----------------
         self.goal_pos = None
         self.goal_frame = self.world_frame
-
         self.robot_pos = None
         self.robot_yaw = None
         self.robot_frame = self.world_frame
-
-        self.start_pos = None
-        self.traj_points = []
 
         self.last_valid_target = None
         self.last_valid_path = None
         self.last_goal_xy_for_temporal = None
 
-        # Preserved helper state for the optional 3-frame traversability filter.
-        self.trav_history = []
-
         self.count = 0
-
         self.img_msg = Image()
         self.costmap_msg = Image()
         self.vis_img = np.zeros((224, 224, 3), dtype=np.uint8)
-
-        # ROS2 throttle bookkeeping.
         self._last_log_times = {}
 
-        # ==========================================
-        # MODEL -- preserve old ROS2 template
-        # ==========================================
+        # ---------------- Model ----------------
         exp_name = self.cfg["experiment"]
-
         exp_config = (
             VGN_ROOT
             / "training"
@@ -555,32 +540,21 @@ class VGNNode(Node):
             / "exp"
             / f"{exp_name}.yaml"
         )
-
         if not exp_config.exists():
             raise FileNotFoundError(f"Experiment config not found:\n{exp_config}")
 
         self.trainer = TravLiteTrainer(
             str(DEFAULT_CFG),
             exp_cfg_path=str(exp_config),
-            mode="infer"
+            mode="infer",
         )
-
         self.device = self.trainer.device
 
-        ckpt_path = (
-            VGN_ROOT
-            / "checkpoints"
-            / self.cfg["checkpoint"]
-        )
-
+        ckpt_path = VGN_ROOT / "checkpoints" / self.cfg["checkpoint"]
         if not ckpt_path.exists():
             raise FileNotFoundError(f"VGN checkpoint not found:\n{ckpt_path}")
 
-        ckpt = torch.load(
-            str(ckpt_path),
-            map_location=self.device
-        )
-
+        ckpt = torch.load(str(ckpt_path), map_location=self.device)
         self.trainer.trav_head.load_state_dict(ckpt["trav_head"])
         self.trainer.semantic_module.load_state_dict(ckpt["semantic_module"])
         self.trainer.student_planner.load_state_dict(ckpt["student_planner"])
@@ -589,14 +563,25 @@ class VGNNode(Node):
         self.trainer.semantic_module.eval()
         self.trainer.student_planner.eval()
 
-        # Current planner. Do NOT reuse the old planner.obstacle_thresh key.
         self.planner = ValuePlanner(
             trav_thresh=self.trav_thresh,
-            heuristic_gain=2.5,
-            logger=self.get_logger()
+            ctg_weight=self.ctg_weight,
+            clearance_weight=self.clearance_weight,
+            temporal_weight=self.temporal_weight,
+            clearance_radius=self.clearance_radius,
+            smoothing_iterations=self.smoothing_iterations,
+            native_resolution=224,
+            logger=self.get_logger(),
         )
 
-        self.get_logger().info("FAST NODE READY - current 224x224 planner loaded")
+        self.get_logger().info(
+            "VGN NODE READY - 224x224 representations + {}x{} A* | "
+            "skip_rate={} | publishing CTG + image plan".format(
+                self.planner_size,
+                self.planner_size,
+                self.skip_rate,
+            )
+        )
 
     # ================= LOGGING =================
     def dbg(self, msg):
@@ -610,6 +595,9 @@ class VGNNode(Node):
         self.get_logger().error("[VGN_ERROR] " + str(msg))
 
     def log_throttle(self, key, period_s, level, msg):
+        if not DEBUG and level == "info":
+            return
+
         now = time.monotonic()
         last = self._last_log_times.get(key, -1e18)
         if now - last < float(period_s):
@@ -645,46 +633,22 @@ class VGNNode(Node):
         self.last_goal_xy_for_temporal = current
 
     def goal_callback(self, msg):
-        self.goal_msg = msg
         self.goal_pos = msg.pose.position
-        self.goal_frame = msg.header.frame_id if msg.header.frame_id else self.world_frame
-
+        self.goal_frame = (
+            msg.header.frame_id if msg.header.frame_id else self.world_frame
+        )
         self.reset_temporal_path_if_new_goal(
             self.goal_pos.x,
-            self.goal_pos.y
+            self.goal_pos.y,
         )
-
-        self.dbg(
-            "GOAL PoseStamped received: x={:.3f}, y={:.3f}, z={:.3f}, frame={}".format(
-                self.goal_pos.x,
-                self.goal_pos.y,
-                self.goal_pos.z,
-                self.goal_frame,
-            )
-        )
-        self.publish_goal_marker()
 
     def pose_callback(self, msg):
         self.robot_pos = msg.pose.position
         self.robot_yaw = yaw_from_quat(msg.pose.orientation)
-        self.robot_frame = msg.header.frame_id if msg.header.frame_id else self.world_frame
-
-        self.log_throttle(
-            "pose",
-            1.0,
-            "info",
-            "[VGN_DEBUG] POSE PoseStamped received: x={:.3f}, y={:.3f}, "
-            "yaw={:.3f}, frame={}".format(
-                self.robot_pos.x,
-                self.robot_pos.y,
-                self.robot_yaw,
-                self.robot_frame,
-            )
+        self.robot_frame = (
+            msg.header.frame_id if msg.header.frame_id else self.world_frame
         )
 
-        self.update_traj()
-
-    # ================= SAFE GOAL =================
     def choose_safe_goal(self, goal_px, trav_map, obstacle_thresh=0.45):
         """
         Minimal binary-map goal correction from the current code.
@@ -751,7 +715,7 @@ class VGNNode(Node):
 
         return safe_goal
 
-    # Kept for source compatibility. Native 224x224 planning no longer uses it.
+    # Final feasibility correction on the actual real-robot planner grid.
     def nearest_free_small_goal(self, goal_small, trav_small, thresh=0.45):
         H, W = trav_small.shape
         gy = int(np.clip(goal_small[0], 0, H - 1))
@@ -770,79 +734,6 @@ class VGNNode(Node):
         )
         idx = int(np.argmin(d2))
         return int(ys[idx]), int(xs[idx])
-
-    def publish_binary_goal_vis(
-        self,
-        trav_map,
-        raw_goal_px,
-        selected_goal_px,
-        stamp,
-        frame_id,
-        obstacle_thresh=0.45,
-    ):
-        H, W = trav_map.shape
-
-        obstacle = trav_map < obstacle_thresh
-        binary_u8 = np.where(obstacle, 0, 255).astype(np.uint8)
-        vis = cv2.cvtColor(binary_u8, cv2.COLOR_GRAY2BGR)
-
-        if raw_goal_px is not None:
-            ry = int(np.clip(raw_goal_px[0], 0, H - 1))
-            rx = int(np.clip(raw_goal_px[1], 0, W - 1))
-            cv2.circle(vis, (rx, ry), 7, (255, 0, 0), 2)
-
-        if selected_goal_px is not None:
-            sy = int(np.clip(selected_goal_px[0], 0, H - 1))
-            sx = int(np.clip(selected_goal_px[1], 0, W - 1))
-            cv2.circle(vis, (sx, sy), 6, (0, 0, 255), -1)
-
-            if obstacle[sy, sx]:
-                self.err(
-                    "BINARY VIS ASSERTION: selected subgoal ({}, {}) is on obstacle!".format(
-                        sy, sx
-                    )
-                )
-
-        vis_msg = Image()
-        vis_msg.header.stamp = stamp
-        vis_msg.header.frame_id = frame_id
-        vis_msg.height = H
-        vis_msg.width = W
-        vis_msg.encoding = "bgr8"
-        vis_msg.is_bigendian = False
-        vis_msg.step = W * 3
-        vis_msg.data = vis.tobytes()
-        self.binary_goal_pub.publish(vis_msg)
-
-    # ================= TRAJECTORY / TEMPORAL STATE =================
-    def update_traj(self):
-        if self.robot_pos is None:
-            return
-
-        p = Point()
-        p.x = self.robot_pos.x
-        p.y = self.robot_pos.y
-        p.z = 0.05
-
-        if (
-            len(self.traj_points) == 0
-            or abs(p.x - self.traj_points[-1].x) > 0.02
-            or abs(p.y - self.traj_points[-1].y) > 0.02
-        ):
-            self.traj_points.append(p)
-
-        if len(self.traj_points) > 1000:
-            self.traj_points.pop(0)
-
-        if self.start_pos is None:
-            self.start_pos = Point()
-            self.start_pos.x = self.robot_pos.x
-            self.start_pos.y = self.robot_pos.y
-            self.start_pos.z = 0.1
-            self.dbg("Start position initialized at robot current pose")
-            self.publish_start_marker()
-
-        self.publish_traj_marker()
 
     def build_temporal_path_cost(self, shape, corridor_radius=30.0):
         H, W = shape
@@ -892,73 +783,18 @@ class VGNNode(Node):
 
         return temporal_cost
 
-    def suppress_unstable_free(
-        self,
-        trav_np,
-        free_thresh=0.4,
-        suppressed_value=0.2,
-    ):
-        """Optional 3-frame filter preserved from the current code."""
-        current = np.asarray(trav_np, dtype=np.float32).copy()
-
-        if len(self.trav_history) < 2:
-            self.trav_history.append(current.copy())
-            if len(self.trav_history) > 2:
-                self.trav_history.pop(0)
-
-            self.log_throttle(
-                "trav_history_warmup",
-                1.0,
-                "info",
-                "[VGN_DEBUG] 3-FRAME TEMP TRAV: warming up history {}/2".format(
-                    len(self.trav_history)
-                )
-            )
-            return current
-
-        prev1 = self.trav_history[-1]
-        prev2 = self.trav_history[-2]
-
-        curr_free = current >= free_thresh
-        prev1_free = prev1 >= free_thresh
-        prev2_free = prev2 >= free_thresh
-
-        stable_free = curr_free & prev1_free & prev2_free
-        unstable_free = curr_free & (~stable_free)
-
-        filtered = current.copy()
-        filtered[unstable_free] = np.minimum(
-            filtered[unstable_free],
-            float(suppressed_value)
-        )
-
-        self.trav_history.append(current.copy())
-        if len(self.trav_history) > 2:
-            self.trav_history.pop(0)
-
-        self.log_throttle(
-            "trav_filter",
-            1.0,
-            "info",
-            "[VGN_DEBUG] 3-FRAME TEMP TRAV: unstable_free={} stable_free={}".format(
-                int(unstable_free.sum()),
-                int(stable_free.sum()),
-            )
-        )
-
-        return filtered
 
     # ================= IMAGE CALLBACK =================
     def image_callback(self, msg):
-        total_start = time.time()
+        """
+        Run the real-robot VGN pipeline.
 
-        self.log_throttle(
-            "image_callback",
-            1.0,
-            "info",
-            "[VGN_DEBUG] IMAGE callback received"
-        )
-
+        Learned traversability and goal-conditioned CTG are predicted at
+        224x224. Traversability is kept internal. CTG is published for
+        visualization. A* runs on planner_size x planner_size (64x64 by
+        default), and the resulting path is mapped back to 224x224 before
+        publishing the local image-space target.
+        """
         if self.goal_pos is None or self.robot_pos is None:
             self.log_throttle(
                 "waiting_inputs",
@@ -967,160 +803,84 @@ class VGNNode(Node):
                 "[VGN_WARN] Waiting for inputs: goal_pos={}, robot_pos={}".format(
                     self.goal_pos is not None,
                     self.robot_pos is not None,
-                )
+                ),
             )
             return
 
         self.count += 1
         if self.count < self.skip_rate:
-            self.log_throttle(
-                "skip_frame",
-                1.0,
-                "info",
-                "[VGN_DEBUG] Skipping frame: count={}/{}".format(
-                    self.count,
-                    self.skip_rate,
-                )
-            )
             return
-
         self.count = 0
 
         try:
-            self.dbg("IMG 01: Starting image processing")
-            self.dbg(
-                "Image msg: height={}, width={}, encoding={}, frame={}".format(
-                    msg.height,
-                    msg.width,
-                    msg.encoding,
-                    msg.header.frame_id,
-                )
-            )
-
+            # ---------------------------------------------------------
+            # 1. Camera image -> 224x224 model input
+            # ---------------------------------------------------------
             img = rosimg_to_cv2(msg)
-            self.dbg("IMG 02: ROS image converted to cv2, shape={}".format(img.shape))
+            small_bgr = cv2.resize(
+                img,
+                (224, 224),
+                interpolation=cv2.INTER_LINEAR,
+            )
+            img_rgb = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB)
+            img_tensor = fast_preprocess_224(img_rgb).float().to(self.device)
 
-            img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-            img_tensor = fast_preprocess(img_rgb).float().to(self.device)
-
-            infer_start = time.time()
-
+            # ---------------------------------------------------------
+            # 2. DINO/LoftUp -> semantic features -> traversability
+            # ---------------------------------------------------------
             with torch.no_grad():
-                self.dbg("MODEL 01: Running loftup")
                 _, _, hr_feats = self.trainer.loftup(img_tensor)
-
-                self.dbg("MODEL 03: Running semantic_module")
                 F_proj, _ = self.trainer.semantic_module(hr_feats)
-
-                self.dbg("MODEL 05: Running trav_head")
                 trav = torch.sigmoid(
                     self.trainer.trav_head(F_proj, out_size=(224, 224))
                 )
-
                 costmap = 1.0 - trav
-                trav_np = trav[0, 0].detach().cpu().numpy()
 
-                # Optional current 3-frame traversability filter remains disabled,
-                # exactly as in the latest source. Enable only if intentionally testing it.
-                # trav_np = self.suppress_unstable_free(
-                #     trav_np,
-                #     free_thresh=0.4,
-                #     suppressed_value=0.2,
-                # )
+            # Traversability is used internally only; it is not published.
+            trav_np = trav[0, 0].detach().cpu().numpy().astype(np.float32)
+            mh, mw = trav_np.shape
 
-                # Publish float traversability at the incoming camera resolution.
-                # The ROS1 current code used CameraInfo width/height; this ROS2
-                # template already receives the actual image dimensions here.
-                trav_publish = cv2.resize(
-                    trav_np,
-                    (msg.width, msg.height),
-                    interpolation=cv2.INTER_LINEAR
-                ).astype(np.float32)
+            # ---------------------------------------------------------
+            # 3. Project global goal into image space and make it safe
+            # ---------------------------------------------------------
+            dxg = self.goal_pos.x - self.robot_pos.x
+            dyg = self.goal_pos.y - self.robot_pos.y
+            dist_goal = math.hypot(dxg, dyg)
 
-                trav_msg = Image()
-                trav_msg.header.stamp = msg.header.stamp
-                trav_msg.header.frame_id = (
-                    msg.header.frame_id if msg.header.frame_id else self.camera_frame
-                )
-                trav_msg.height = trav_publish.shape[0]
-                trav_msg.width = trav_publish.shape[1]
-                trav_msg.encoding = "32FC1"
-                trav_msg.is_bigendian = False
-                trav_msg.step = trav_publish.shape[1] * 4
-                trav_msg.data = trav_publish.tobytes()
-                self.trav_pub.publish(trav_msg)
+            if dist_goal < self.goal_stop_dist:
+                self.publish_pixel_target((mh - 1, mw // 2))
+                return
 
-                mh, mw = trav.shape[-2:]
+            raw_goal_px = self.compute_image_goal(mh, mw)
+            goal_px = self.choose_safe_goal(
+                raw_goal_px,
+                trav_np,
+                obstacle_thresh=self.safe_goal_thresh,
+            )
 
-                dxg = self.goal_pos.x - self.robot_pos.x
-                dyg = self.goal_pos.y - self.robot_pos.y
-                dist_goal = math.sqrt(dxg * dxg + dyg * dyg)
+            if goal_px is None:
+                self.warn("No free image-space subgoal available this frame.")
+                return
 
-                self.dbg(
-                    "GOAL CHECK: goal=({:.3f},{:.3f}), robot=({:.3f},{:.3f}), "
-                    "dx={:.3f}, dy={:.3f}, dist={:.3f}".format(
-                        self.goal_pos.x,
-                        self.goal_pos.y,
-                        self.robot_pos.x,
-                        self.robot_pos.y,
-                        dxg,
-                        dyg,
-                        dist_goal,
-                    )
-                )
+            goal_norm = np.array(
+                [goal_px[0] / mh, goal_px[1] / mw],
+                dtype=np.float32,
+            )
+            start_norm = np.array(
+                [(mh - 1) / mh, (mw // 2) / mw],
+                dtype=np.float32,
+            )
 
-                if dist_goal < self.goal_stop_dist:
-                    self.warn("Goal is very close. Publishing center target only.")
-                    self.publish_pixel_target((mh - 1, mw // 2))
-                    return
+            goal_t = torch.from_numpy(goal_norm).unsqueeze(0).to(self.device)
+            start_t = torch.from_numpy(start_norm).unsqueeze(0).to(self.device)
 
-                # -------- current safe goal selection --------
-                raw_goal_px = self.compute_image_goal(mh, mw)
-                goal_px = self.choose_safe_goal(
-                    raw_goal_px,
-                    trav_np,
-                    obstacle_thresh=self.safe_goal_thresh,
-                )
-
-                self.publish_binary_goal_vis(
-                    trav_np,
-                    raw_goal_px,
-                    goal_px,
-                    msg.header.stamp,
-                    msg.header.frame_id if msg.header.frame_id else self.camera_frame,
-                    obstacle_thresh=self.safe_goal_thresh,
-                )
-
-                if goal_px is None:
-                    self.warn("PLANNER: No free subgoal available. Not planning this frame.")
-                    return
-
-                self.dbg(
-                    "PLANNER 02: raw goal={} -> binary-safe goal={}".format(
-                        raw_goal_px,
-                        goal_px,
-                    )
-                )
-
-                goal_norm = np.array(
-                    [goal_px[0] / mh, goal_px[1] / mw],
-                    dtype=np.float32
-                )
-                start_norm = np.array(
-                    [(mh - 1) / mh, (mw // 2) / mw],
-                    dtype=np.float32
-                )
-
-                goal_t = torch.from_numpy(goal_norm).unsqueeze(0).to(self.device)
-                start_t = torch.from_numpy(start_norm).unsqueeze(0).to(self.device)
-
-                self.dbg("MODEL 08: Running student_planner")
+            # ---------------------------------------------------------
+            # 4. Goal-conditioned CTG
+            # ---------------------------------------------------------
+            with torch.no_grad():
                 out = self.trainer.student_planner(costmap, start_t, goal_t)
 
-            infer_time = time.time() - infer_start
-
-            # -------- current CTG post-processing --------
-            cost_pred = out[0, 0].detach().cpu().numpy()
+            cost_pred = out[0, 0].detach().cpu().numpy().astype(np.float32)
             cost_pred = np.nan_to_num(cost_pred)
             cost_pred = self.inflate_costmap(
                 cost_pred,
@@ -1129,152 +889,217 @@ class VGNNode(Node):
                 inflation_gain=self.ctg_inflation_gain,
             )
 
-            self.dbg(
-                "POST 01: cost_pred ready, shape={}, min={:.3f}, max={:.3f}".format(
-                    cost_pred.shape,
-                    float(cost_pred.min()),
-                    float(cost_pred.max()),
+            # Publish CTG visualization at native 224x224 resolution.
+            # Low CTG -> blue, high CTG -> red with COLORMAP_JET.
+            self.publish_ctg_visualization(cost_pred, msg)
+
+            # ---------------------------------------------------------
+            # 5. Prepare 64x64 A* search grid
+            # ---------------------------------------------------------
+            planner_size = self.planner_size
+            ctg_full = cost_pred
+            trav_full = trav_np
+            full_h, full_w = ctg_full.shape
+
+            ctg_plan = cv2.resize(
+                ctg_full,
+                (planner_size, planner_size),
+                interpolation=cv2.INTER_AREA,
+            ).astype(np.float32)
+            trav_plan = cv2.resize(
+                trav_full,
+                (planner_size, planner_size),
+                interpolation=cv2.INTER_AREA,
+            ).astype(np.float32)
+
+            start_plan = (planner_size - 1, planner_size // 2)
+
+            goal_small = (
+                int(round(
+                    float(goal_px[0])
+                    * float(planner_size - 1)
+                    / float(full_h - 1)
+                )),
+                int(round(
+                    float(goal_px[1])
+                    * float(planner_size - 1)
+                    / float(full_w - 1)
+                )),
+            )
+            goal_small = (
+                int(np.clip(goal_small[0], 0, planner_size - 1)),
+                int(np.clip(goal_small[1], 0, planner_size - 1)),
+            )
+
+            goal_plan = self.nearest_free_small_goal(
+                goal_small,
+                trav_plan,
+                thresh=self.safe_goal_thresh,
+            )
+            if goal_plan is None:
+                self.warn(
+                    "No feasible goal available on {}x{} A* grid.".format(
+                        planner_size,
+                        planner_size,
+                    )
                 )
-            )
-
-            # -------- costmap visualization --------
-            vis_cost = cv2.normalize(
-                cost_pred.copy(),
-                None,
-                0,
-                255,
-                cv2.NORM_MINMAX
-            ).astype(np.uint8)
-            vis_cost = cv2.applyColorMap(vis_cost, cv2.COLORMAP_JET)
-            vis_cost = cv2.resize(
-                vis_cost,
-                (448, 448),
-                interpolation=cv2.INTER_CUBIC
-            )
-
-            cost_msg = fast_ros_img(
-                self.costmap_msg,
-                vis_cost,
-                msg.header.stamp,
-                frame_id=msg.header.frame_id if msg.header.frame_id else self.camera_frame,
-            )
-            self.costmap_pub.publish(cost_msg)
-
-            # =========================================================
-            # CURRENT NATIVE 224x224 A* PLANNING
-            # =========================================================
-            ctg_plan = cost_pred.astype(np.float32)
-            trav_plan = trav_np.astype(np.float32)
-
-            start_plan = (mh - 1, mw // 2)
-            goal_plan = (
-                int(np.clip(goal_px[0], 0, mh - 1)),
-                int(np.clip(goal_px[1], 0, mw - 1)),
-            )
-
-            self.dbg(
-                "PLANNER 04: 224x224 start_plan={}, goal_plan={}".format(
-                    start_plan,
-                    goal_plan,
+                self.publish_visual_image(
+                    small_bgr,
+                    goal_px,
+                    None,
+                    None,
+                    msg,
                 )
-            )
+                return
 
-            self.dbg(
-                "A* INPUT BEFORE PLAN: start={} trav={:.3f}, goal={} "
-                "trav={:.3f}, threshold={:.2f}".format(
-                    start_plan,
-                    float(trav_plan[start_plan[0], start_plan[1]]),
-                    goal_plan,
-                    float(trav_plan[goal_plan[0], goal_plan[1]]),
-                    self.planner.trav_thresh,
-                )
-            )
-
-            temporal_cost = self.build_temporal_path_cost(
-                ctg_plan.shape,
+            # Temporal path consistency is defined in native 224x224 pixels,
+            # then downsampled for the A* search grid.
+            temporal_full = self.build_temporal_path_cost(
+                ctg_full.shape,
                 corridor_radius=self.temporal_corridor_radius,
             )
+            temporal_plan = cv2.resize(
+                temporal_full,
+                (planner_size, planner_size),
+                interpolation=cv2.INTER_AREA,
+            ).astype(np.float32)
 
-            path = self.planner.plan(
+            # ---------------------------------------------------------
+            # 6. A* search
+            # ---------------------------------------------------------
+            path_small = self.planner.plan(
                 ctg_plan,
                 trav_plan,
                 start_plan,
                 goal_plan,
-                temporal_cost=temporal_cost,
+                temporal_cost=temporal_plan,
             )
 
-            self.dbg("PLANNER 05: 224x224 RAW path length={}".format(len(path)))
-
-            if len(path) < 2:
+            if len(path_small) < 2:
                 self.warn(
-                    "A* RETURNED NO VALID PATH THIS FRAME. "
-                    "Direct-goal fallback is DISABLED so the robot is not commanded "
-                    "straight at the obstacle."
+                    "A* returned no valid path this frame. "
+                    "Direct-goal fallback is disabled."
                 )
-
-                if self.last_valid_target is not None:
-                    self.warn(
-                        "Holding previous valid target logically (not publishing a new "
-                        "direct goal): {}".format(self.last_valid_target)
-                    )
-                else:
-                    self.warn("No previous valid target exists yet.")
-
-                self.publish_visual_image(img, goal_px, None, msg, mh, mw)
+                self.publish_visual_image(
+                    small_bgr,
+                    goal_px,
+                    None,
+                    None,
+                    msg,
+                )
                 return
 
-            # Current callback intentionally does not apply a second smoothing pass;
-            # ValuePlanner.plan() already returns the smoothed path.
+            # ---------------------------------------------------------
+            # 7. Map path back to 224x224 and publish local target
+            # ---------------------------------------------------------
+            scale_y = float(full_h - 1) / float(planner_size - 1)
+            scale_x = float(full_w - 1) / float(planner_size - 1)
+
+            path = np.asarray(path_small, dtype=np.float32).copy()
+            path[:, 0] *= scale_y
+            path[:, 1] *= scale_x
+
             lookahead = min(
                 max(self.lookahead_min, len(path) // 4),
                 len(path) - 1,
             )
             target = path[lookahead]
 
-            self.dbg(
-                "PLANNER 06: lookahead={}, target={}".format(lookahead, target)
-            )
-
             self.last_valid_target = (float(target[0]), float(target[1]))
             self.last_valid_path = np.array(path, copy=True)
 
             self.publish_pixel_target(target)
-            self.publish_visual_image(img, goal_px, path, msg, mh, mw)
-            self.publish_start_marker()
-            self.publish_goal_marker()
-
-            total_time = time.time() - total_start
-            hz = 1.0 / max(total_time, 1e-9)
-
-            if torch.cuda.is_available():
-                gpu_alloc = torch.cuda.memory_allocated() / 1024 ** 2
-                gpu_reserved = torch.cuda.memory_reserved() / 1024 ** 2
-                self.log_throttle(
-                    "gpu",
-                    1.0,
-                    "info",
-                    "[VGN] GPU allocated={:.1f} MB reserved={:.1f} MB".format(
-                        gpu_alloc,
-                        gpu_reserved,
-                    )
-                )
-
-            self.log_throttle(
-                "timing",
-                1.0,
-                "info",
-                "[VGN] HZ={:.2f} | TOTAL={:.1f} ms | INFER={:.1f} ms".format(
-                    hz,
-                    total_time * 1000.0,
-                    infer_time * 1000.0,
-                )
+            self.publish_visual_image(
+                small_bgr,
+                goal_px,
+                path,
+                target,
+                msg,
             )
 
         except Exception as e:
             self.err("Exception inside image_callback: {}".format(str(e)))
             traceback.print_exc()
 
-    # ================= GOAL PROJECTION =================
+    # ================= VISUALIZATION =================
+    def publish_ctg_visualization(self, cost_pred, msg):
+        """Publish a colorized 224x224 CTG map on /costmap_vis."""
+        vis_cost = cv2.normalize(
+            cost_pred,
+            None,
+            0,
+            255,
+            cv2.NORM_MINMAX,
+        ).astype(np.uint8)
+        vis_cost = cv2.applyColorMap(vis_cost, cv2.COLORMAP_JET)
+
+        cost_msg = fast_ros_img(
+            self.costmap_msg,
+            vis_cost,
+            msg.header.stamp,
+            frame_id=(
+                msg.header.frame_id
+                if msg.header.frame_id
+                else self.camera_frame
+            ),
+        )
+        self.costmap_pub.publish(cost_msg)
+
+    def publish_visual_image(self, small_bgr, goal_px, path, target, msg):
+        """
+        Publish the 224x224 camera image with the planned path overlaid.
+
+        Green: planned path
+        Red:   selected image-space goal
+        Yellow: controller lookahead target
+        """
+        vis_img = small_bgr.copy()
+        H, W = vis_img.shape[:2]
+
+        if path is not None and len(path) >= 2:
+            for i in range(len(path) - 1):
+                y1, x1 = path[i]
+                y2, x2 = path[i + 1]
+                p1 = (
+                    int(np.clip(round(float(x1)), 0, W - 1)),
+                    int(np.clip(round(float(y1)), 0, H - 1)),
+                )
+                p2 = (
+                    int(np.clip(round(float(x2)), 0, W - 1)),
+                    int(np.clip(round(float(y2)), 0, H - 1)),
+                )
+                cv2.line(vis_img, p1, p2, (0, 255, 0), 2)
+
+        if goal_px is not None:
+            gy = int(np.clip(round(float(goal_px[0])), 0, H - 1))
+            gx = int(np.clip(round(float(goal_px[1])), 0, W - 1))
+            cv2.circle(vis_img, (gx, gy), 6, (0, 0, 255), -1)
+
+        if target is not None:
+            ty = int(np.clip(round(float(target[0])), 0, H - 1))
+            tx = int(np.clip(round(float(target[1])), 0, W - 1))
+            cv2.circle(vis_img, (tx, ty), 5, (0, 255, 255), -1)
+
+        out_msg = fast_ros_img(
+            self.img_msg,
+            vis_img,
+            msg.header.stamp,
+            frame_id=(
+                msg.header.frame_id
+                if msg.header.frame_id
+                else self.camera_frame
+            ),
+        )
+        self.img_pub.publish(out_msg)
+
+    def publish_pixel_target(self, target):
+        ty, tx = target
+        out = Point()
+        out.x = float(tx)
+        out.y = float(ty)
+        out.z = 0.0
+        self.pixel_target_pub.publish(out)
+
     def compute_image_goal(self, mh, mw):
         """
         Current ground-projection behavior fitted into the old ROS2 template.
@@ -1340,116 +1165,10 @@ class VGNNode(Node):
         self.dbg("compute_image_goal: projected py={}, px={}".format(py, px))
         return py, px
 
-    # ================= VISUALIZATION =================
-    def publish_visual_image(self, img, goal_px, path, msg, mh, mw):
-        cv2.resize(img, (224, 224), dst=self.vis_img)
-        vis_img = self.vis_img
-        H, W = vis_img.shape[:2]
-
-        if path is not None:
-            for i in range(len(path) - 1):
-                y1, x1 = path[i]
-                y2, x2 = path[i + 1]
-
-                x1 = int(x1 * W / mw)
-                y1 = int(y1 * H / mh)
-                x2 = int(x2 * W / mw)
-                y2 = int(y2 * H / mh)
-
-                cv2.line(vis_img, (x1, y1), (x2, y2), (0, 255, 0), 2)
-
-        gx = int(goal_px[1] * W / mw)
-        gy = int(goal_px[0] * H / mh)
-        cv2.circle(vis_img, (gx, gy), 8, (0, 0, 255), -1)
-
-        msg_out = fast_ros_img(
-            self.img_msg,
-            vis_img,
-            msg.header.stamp,
-            frame_id=msg.header.frame_id if msg.header.frame_id else self.camera_frame,
-        )
-        self.img_pub.publish(msg_out)
-
-    # ================= MARKER / PUBLISH FUNCTIONS =================
-    def publish_traj_marker(self):
-        if len(self.traj_points) == 0:
-            return
-
-        marker = Marker()
-        marker.header.frame_id = self.world_frame
-        marker.header.stamp = self.get_clock().now().to_msg()
-        marker.ns = "traj"
-        marker.id = 0
-        marker.type = Marker.LINE_STRIP
-        marker.action = Marker.ADD
-        marker.scale.x = 0.05
-        marker.color.r = 0.0
-        marker.color.g = 1.0
-        marker.color.b = 0.0
-        marker.color.a = 1.0
-        marker.points = self.traj_points
-        self.traj_pub.publish(marker)
-
-    def publish_start_marker(self):
-        if self.start_pos is None:
-            return
-
-        marker = Marker()
-        marker.header.frame_id = self.world_frame
-        marker.header.stamp = self.get_clock().now().to_msg()
-        marker.ns = "start"
-        marker.id = 0
-        marker.type = Marker.SPHERE
-        marker.action = Marker.ADD
-        marker.pose.position.x = self.start_pos.x
-        marker.pose.position.y = self.start_pos.y
-        marker.pose.position.z = 0.15
-        marker.pose.orientation.w = 1.0
-        marker.scale.x = 0.25
-        marker.scale.y = 0.25
-        marker.scale.z = 0.25
-        marker.color.r = 0.0
-        marker.color.g = 0.0
-        marker.color.b = 1.0
-        marker.color.a = 1.0
-        self.start_pub.publish(marker)
-
-    def publish_pixel_target(self, target):
-        ty, tx = target
-        out = Point()
-        out.x = float(tx)
-        out.y = float(ty)
-        out.z = 0.0
-        self.pixel_target_pub.publish(out)
-
-    def publish_goal_marker(self):
-        if self.goal_pos is None:
-            return
-
-        marker = Marker()
-        marker.header.frame_id = self.world_frame
-        marker.header.stamp = self.get_clock().now().to_msg()
-        marker.ns = "goal"
-        marker.id = 0
-        marker.type = Marker.SPHERE
-        marker.action = Marker.ADD
-        marker.pose.position.x = self.goal_pos.x
-        marker.pose.position.y = self.goal_pos.y
-        marker.pose.position.z = 0.2
-        marker.pose.orientation.w = 1.0
-        marker.scale.x = 0.3
-        marker.scale.y = 0.3
-        marker.scale.z = 0.3
-        marker.color.r = 1.0
-        marker.color.g = 0.0
-        marker.color.b = 0.0
-        marker.color.a = 1.0
-        self.goal_pub.publish(marker)
-
     def inflate_costmap(
         self,
         costmap,
-        obstacle_thresh=0.60,
+        obstacle_thresh=0.80,
         inflation_radius=5,
         inflation_gain=0.4,
     ):
@@ -1464,8 +1183,6 @@ class VGNNode(Node):
 
         inflated = costmap + inflation
         return np.clip(inflated, 0.0, 1.0)
-
-
 # ================= MAIN =================
 def main(args=None):
     rclpy.init(args=args)
@@ -1477,7 +1194,8 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":
