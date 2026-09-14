@@ -27,8 +27,19 @@ runtime:
   goal_stop_dist: 0.5
 
 planner:
-  obstacle_thresh: 0.80
   small_size: 64
+
+  trav_thresh: 0.40
+  safe_goal_thresh: 0.45
+
+  ctg_weight: 3.0
+  clearance_weight: 4.0
+  temporal_weight: 0.2
+
+  clearance_radius: 25.0
+  temporal_corridor_radius: 30.0
+
+  smoothing_iterations: 50
   lookahead_min: 10
 
 inflation:
