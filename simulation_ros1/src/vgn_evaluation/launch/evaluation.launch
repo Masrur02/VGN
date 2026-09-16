@@ -1,0 +1,26 @@
+<launch>
+
+  <arg name="pairs_csv"
+       default="$(env VGN_ROOT)/simulation_ros1/data/forest_start_goal_100.csv"/>
+
+  <arg name="output_csv"
+       default="$(env VGN_ROOT)/simulation_ros1/results/forest_vgn_100.csv"/>
+
+  <arg name="num_episodes" default="100"/>
+
+  <node pkg="vgn_evaluation"
+        type="eval_run.py"
+        name="eval_runner"
+        output="screen"
+        launch-prefix="/usr/bin/python3">
+
+    <param name="pairs_csv" value="$(arg pairs_csv)"/>
+    <param name="output_csv" value="$(arg output_csv)"/>
+    <param name="num_episodes" value="$(arg num_episodes)"/>
+
+    <param name="episode_time" value="300.0"/>
+    <param name="goal_threshold" value="0.5"/>
+
+  </node>
+
+</launch>

@@ -1,0 +1,49 @@
+--- a/src/vehicle_simulator/urdf/robot.urdf.xacro
++++ b/src/vehicle_simulator/urdf/robot.urdf.xacro
+@@ -20,6 +20,14 @@
+       </geometry>
+     </visual>
+ 
++
++      <collision>
++    <origin xyz="0 0 0.15" rpy="0 0 0"/>
++    <geometry>
++      <box size="0.6 0.4 0.3"/>
++    </geometry>
++  </collision>
++
+     <inertial>
+       <mass value="1e-5" />
+       <origin xyz="0 0 0" rpy="0 0 0"/>
+@@ -145,4 +153,31 @@
+   <xacro:gazebo_material ref="right_front_wheel" color="Black" />
+   <xacro:gazebo_material ref="right_rear_wheel"  color="Black" />
+ 
++
++
++  <gazebo reference="base_link">
++
++  <sensor name="base_collision_sensor" type="contact">
++
++    <always_on>true</always_on>
++    <update_rate>20</update_rate>
++
++    <contact>
++      <collision>
++        base_origin_fixed_joint_lump__base_link_collision
++      </collision>
++    </contact>
++
++    <plugin name="base_collision_plugin"
++            filename="libgazebo_ros_bumper.so">
++
++      <bumperTopicName>collision</bumperTopicName>
++      <frameName>base_link</frameName>
++
++    </plugin>
++
++  </sensor>
++
++</gazebo>
++
+ </robot>

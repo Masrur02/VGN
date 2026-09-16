@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>common_navigation</name>
+  <version>0.0.1</version>
+  <description>Common traversability controller for baseline comparison.</description>
+
+  <maintainer email="masrur@example.com">Masrur</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <depend>rospy</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>tf</depend>
+  <depend>cv_bridge</depend>
+
+  <export/>
+</package>

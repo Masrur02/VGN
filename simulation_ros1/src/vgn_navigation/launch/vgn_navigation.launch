@@ -1,0 +1,34 @@
+<launch>
+
+  <!-- VGN planner -->
+  <node pkg="vgn_navigation"
+        type="vgn_planner.py"
+        name="vgn_node"
+        output="screen"
+        respawn="false" />
+
+  <!-- VGN image-space controller -->
+  <node pkg="vgn_navigation"
+        type="vgn_controller.py"
+        name="vgn_controller"
+        output="screen"
+        respawn="false">
+
+    <param name="target_topic" value="/vgn_target_pixel"/>
+    <param name="goal_topic" value="/way_point"/>
+    <param name="pose_topic" value="/state_estimation"/>
+    <param name="cmd_topic" value="/cmd_vel"/>
+
+    <param name="image_width" value="224"/>
+    <param name="image_height" value="224"/>
+
+    <param name="v_max" value="0.6"/>
+    <param name="k_w" value="0.8"/>
+    <param name="goal_threshold" value="0.5"/>
+    <param name="deadband" value="0.05"/>
+    <param name="target_timeout" value="0.4"/>
+    <param name="control_frequency" value="20.0"/>
+
+  </node>
+
+</launch>

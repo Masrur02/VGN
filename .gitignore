@@ -49,3 +49,45 @@ checkpoints/*.ckpt
 
 *.log
 
+
+# ============================================================
+# ROS1 Simulation Workspace
+# ============================================================
+
+# Upstream simulator is downloaded locally during setup
+simulation_ros1/upstream_simulator/
+
+# Symlinks to upstream simulator packages
+simulation_ros1/src/joystick_drivers
+simulation_ros1/src/loam_interface
+simulation_ros1/src/local_planner
+simulation_ros1/src/sensor_scan_generation
+simulation_ros1/src/terrain_analysis
+simulation_ros1/src/terrain_analysis_ext
+simulation_ros1/src/vehicle_simulator
+simulation_ros1/src/velodyne_simulator
+simulation_ros1/src/visualization_tools
+simulation_ros1/src/waypoint_example
+simulation_ros1/src/waypoint_rviz_plugin
+
+# Generated catkin workspace link/files
+simulation_ros1/src/CMakeLists.txt
+simulation_ros1/build/
+simulation_ros1/devel/
+simulation_ros1/logs/
+simulation_ros1/install/
+simulation_ros1/.catkin_tools/
+
+# Evaluation outputs
+simulation_ros1/results/*
+!simulation_ros1/results/.gitkeep
+
+# Python cache
+**/__pycache__/
+**/*.pyc
+
+# Catkin metadata accidentally created inside src
+simulation_ros1/src/.catkin_tools/
+
+# External simulator assets downloaded by setup_simulator.sh
+simulation_ros1/external/
