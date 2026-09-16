@@ -109,7 +109,7 @@ roslaunch vgn_navigation vgn_navigation.launch
 The current ROS1 configuration uses:
 
 ```text
-checkpoints/vgn_latest_cityscapes.pth
+checkpoints/vgn_latest_rugd.pth
 ```
 
 ---
