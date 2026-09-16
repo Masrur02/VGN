@@ -171,6 +171,13 @@ python3 -m VGN.evaluation \
 
 The evaluation results and metrics are automatically saved to the corresponding experiment output directory.
 
+## ROS1 Close-Loop Simulation Experiments
+
+For performing the close loop experiments and evaluation see:
+
+➡️ **[ROS1 Simulation Guide](ROS1_Simulation.md)**
+
+
 ## ROS2 Deployment
 
 For Unitree Go2 deployment, see:
