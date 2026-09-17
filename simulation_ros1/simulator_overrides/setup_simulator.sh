@@ -16,6 +16,9 @@ CITY_REPO="${EXTERNAL_DIR}/gazebo_models_worlds_collection"
 UPSTREAM_URL="https://github.com/HongbiaoZ/autonomous_exploration_development_environment.git"
 CITY_URL="https://github.com/leonhartyao/gazebo_models_worlds_collection.git"
 
+COLLISION_PATCH="${SCRIPT_DIR}/robot_collision.patch"
+RGBD_PATCH="${SCRIPT_DIR}/rgbd_camera.patch"
+
 echo "============================================================"
 echo " VGN ROS1 Simulator Setup"
 echo "============================================================"
@@ -27,15 +30,18 @@ echo
 # 1. Check / install system dependencies
 # ============================================================
 
-echo "[1/9] Checking system dependencies..."
+echo "[1/10] Checking system dependencies..."
 
 REQUIRED_PACKAGES=(
     git
     curl
     unzip
     pkg-config
+    build-essential
     libusb-dev
     python3-tk
+    python3-catkin-tools
+    ros-noetic-gazebo-plugins
 )
 
 MISSING_PACKAGES=()
@@ -66,8 +72,6 @@ if [ ${#MISSING_PACKAGES[@]} -gt 0 ]; then
     else
 
         echo "ERROR: Root or sudo privileges are required."
-        echo "Please install the following packages manually:"
-        printf '  %s\n' "${MISSING_PACKAGES[@]}"
         exit 1
 
     fi
@@ -88,7 +92,7 @@ mkdir -p "${SRC_DIR}"
 
 if [ ! -d "${UPSTREAM_DIR}/.git" ]; then
 
-    echo "[2/9] Cloning upstream simulator..."
+    echo "[2/10] Cloning upstream simulator..."
 
     rm -rf "${UPSTREAM_DIR}"
 
@@ -98,7 +102,7 @@ if [ ! -d "${UPSTREAM_DIR}/.git" ]; then
         "${UPSTREAM_DIR}"
 
 else
-    echo "[2/9] Upstream simulator already exists. Skipping clone."
+    echo "[2/10] Upstream simulator already exists. Skipping clone."
 fi
 
 
@@ -106,7 +110,7 @@ fi
 # 3. Download upstream simulation environments
 # ============================================================
 
-echo "[3/9] Checking simulation environments..."
+echo "[3/10] Checking simulation environments..."
 
 MESH_DIR="${UPSTREAM_DIR}/src/vehicle_simulator/mesh"
 FOREST_POINTCLOUD="${MESH_DIR}/forest/preview/pointcloud.ply"
@@ -128,8 +132,8 @@ if [ ! -f "${FOREST_POINTCLOUD}" ]; then
     )
 
     if [ ! -f "${FOREST_POINTCLOUD}" ]; then
-        echo "ERROR: Simulation environment download/extraction failed."
-        echo "Expected file was not found:"
+        echo "ERROR: Environment download/extraction failed."
+        echo "Expected:"
         echo "  ${FOREST_POINTCLOUD}"
         exit 1
     fi
@@ -147,7 +151,7 @@ fi
 
 if [ ! -d "${CITY_REPO}/.git" ]; then
 
-    echo "[4/9] Cloning Gazebo models/worlds collection..."
+    echo "[4/10] Cloning Gazebo models/worlds collection..."
 
     rm -rf "${CITY_REPO}"
 
@@ -156,41 +160,71 @@ if [ ! -d "${CITY_REPO}/.git" ]; then
         "${CITY_REPO}"
 
 else
-    echo "[4/9] Gazebo models/worlds collection already exists."
+    echo "[4/10] Gazebo models/worlds collection already exists."
 fi
+
+
+# ============================================================
+# Helper: apply patch safely / idempotently
+# ============================================================
+
+apply_patch_safe() {
+
+    local patch_file="$1"
+    local patch_name="$2"
+
+    if [ ! -f "${patch_file}" ]; then
+        echo "ERROR: ${patch_name} patch not found:"
+        echo "  ${patch_file}"
+        exit 1
+    fi
+
+    if git -C "${UPSTREAM_DIR}" apply --check "${patch_file}" 2>/dev/null; then
+
+        git -C "${UPSTREAM_DIR}" apply "${patch_file}"
+        echo "      ${patch_name} patch applied."
+
+    elif git -C "${UPSTREAM_DIR}" apply --reverse --check "${patch_file}" 2>/dev/null; then
+
+        echo "      ${patch_name} patch already applied."
+
+    else
+
+        echo "ERROR: ${patch_name} patch cannot be applied cleanly."
+        echo "The upstream simulator version may have changed."
+        exit 1
+
+    fi
+}
 
 
 # ============================================================
 # 5. Apply collision-sensor modification
 # ============================================================
 
-PATCH_FILE="${SCRIPT_DIR}/robot_collision.patch"
+echo "[5/10] Checking collision patch..."
 
-echo "[5/9] Checking collision patch..."
-
-if git -C "${UPSTREAM_DIR}" apply --check "${PATCH_FILE}" 2>/dev/null; then
-
-    git -C "${UPSTREAM_DIR}" apply "${PATCH_FILE}"
-    echo "      Collision patch applied."
-
-elif git -C "${UPSTREAM_DIR}" apply --reverse --check "${PATCH_FILE}" 2>/dev/null; then
-
-    echo "      Collision patch already applied."
-
-else
-
-    echo "ERROR: Collision patch cannot be applied cleanly."
-    echo "The upstream simulator version may have changed."
-    exit 1
-
-fi
+apply_patch_safe \
+    "${COLLISION_PATCH}" \
+    "Collision"
 
 
 # ============================================================
-# 6. Install custom worlds and launch files
+# 6. Apply RGB-D camera modification
 # ============================================================
 
-echo "[6/9] Installing simulation additions..."
+echo "[6/10] Checking RGB-D camera patch..."
+
+apply_patch_safe \
+    "${RGBD_PATCH}" \
+    "RGB-D camera"
+
+
+# ============================================================
+# 7. Install custom worlds and launch files
+# ============================================================
+
+echo "[7/10] Installing simulation additions..."
 
 cp \
     "${SCRIPT_DIR}/forest_dense.world" \
@@ -206,10 +240,10 @@ cp \
 
 
 # ============================================================
-# 7. Create Dense Forest preview-map link
+# 8. Create Dense Forest preview-map link
 # ============================================================
 
-echo "[7/9] Creating Dense Forest preview-map link..."
+echo "[8/10] Creating Dense Forest preview-map link..."
 
 FOREST_PREVIEW="${MESH_DIR}/forest/preview"
 FOREST_DENSE_DIR="${MESH_DIR}/forest_dense"
@@ -249,10 +283,10 @@ echo "      pointcloud.ply found."
 
 
 # ============================================================
-# 8. Link upstream ROS packages into this catkin workspace
+# 9. Link upstream ROS packages into catkin workspace
 # ============================================================
 
-echo "[8/9] Creating simulator package links..."
+echo "[9/10] Creating simulator package links..."
 
 PACKAGES=(
     joystick_drivers
@@ -279,7 +313,6 @@ for pkg in "${PACKAGES[@]}"; do
         exit 1
     fi
 
-    # Do not overwrite VGN-owned packages.
     if [ -L "${TARGET}" ]; then
 
         rm "${TARGET}"
@@ -299,19 +332,26 @@ done
 
 
 # ============================================================
-# 9. Finish
+# 10. Finish
 # ============================================================
 
-echo "[9/9] Setup complete."
+echo "[10/10] Setup complete."
 echo
-echo "Gazebo Small City models are located at:"
+echo "RGB-D camera topics:"
+echo "  /rgbd_camera/color/image"
+echo "  /rgbd_camera/color/camera_info"
+echo "  /rgbd_camera/depth/image"
+echo "  /rgbd_camera/depth/camera_info"
+echo "  /rgbd_camera/depth/points"
+echo
+echo "Gazebo Small City models:"
 echo "  ${CITY_REPO}/models"
 echo
-echo "Before running Small City, source:"
+echo "Before running Small City:"
 echo
 echo "  source ${SCRIPT_DIR}/setup_gazebo_env.sh"
 echo
-echo "Build the ROS1 workspace with:"
+echo "Build ROS1 workspace:"
 echo
 echo "  source /opt/ros/noetic/setup.bash"
 echo "  cd ${SIM_ROOT}"
