@@ -32,14 +32,14 @@ mkdir -p "${EXTERNAL_DIR}"
 mkdir -p "${SRC_DIR}"
 
 if [ ! -d "${UPSTREAM_DIR}" ]; then
-    echo "[1/6] Cloning upstream simulator..."
+    echo "[1/7] Cloning upstream simulator..."
 
     git clone \
         --branch noetic \
         "${UPSTREAM_URL}" \
         "${UPSTREAM_DIR}"
 else
-    echo "[1/6] Upstream simulator already exists. Skipping clone."
+    echo "[1/7] Upstream simulator already exists. Skipping clone."
 fi
 
 
@@ -48,13 +48,13 @@ fi
 # ============================================================
 
 if [ ! -d "${CITY_REPO}" ]; then
-    echo "[2/6] Cloning Gazebo models/worlds collection..."
+    echo "[2/7] Cloning Gazebo models/worlds collection..."
 
     git clone \
         "${CITY_URL}" \
         "${CITY_REPO}"
 else
-    echo "[2/6] Gazebo models/worlds collection already exists."
+    echo "[2/7] Gazebo models/worlds collection already exists."
 fi
 
 
@@ -64,7 +64,7 @@ fi
 
 PATCH_FILE="${SCRIPT_DIR}/robot_collision.patch"
 
-echo "[3/6] Checking collision patch..."
+echo "[3/7] Checking collision patch..."
 
 if git -C "${UPSTREAM_DIR}" apply --check "${PATCH_FILE}" 2>/dev/null; then
 
@@ -88,7 +88,7 @@ fi
 # 4. Install custom worlds and launch files
 # ============================================================
 
-echo "[4/6] Installing simulation additions..."
+echo "[4/7] Installing simulation additions..."
 
 cp \
     "${SCRIPT_DIR}/forest_dense.world" \
@@ -104,10 +104,41 @@ cp \
 
 
 # ============================================================
-# 5. Link upstream ROS packages into this catkin workspace
+# 5. Create Dense Forest preview-map link
 # ============================================================
 
-echo "[5/6] Creating simulator package links..."
+echo "[5/7] Creating Dense Forest preview-map link..."
+
+FOREST_MESH_DIR="${UPSTREAM_DIR}/src/vehicle_simulator/mesh/forest"
+FOREST_DENSE_MESH_DIR="${UPSTREAM_DIR}/src/vehicle_simulator/mesh/forest_dense"
+
+if [ ! -d "${FOREST_MESH_DIR}/preview" ]; then
+    echo "ERROR: Forest preview directory not found:"
+    echo "  ${FOREST_MESH_DIR}/preview"
+    exit 1
+fi
+
+mkdir -p "${FOREST_DENSE_MESH_DIR}"
+
+ln -sfn \
+    ../forest/preview \
+    "${FOREST_DENSE_MESH_DIR}/preview"
+
+echo "      Dense Forest preview -> Forest preview"
+
+if [ ! -f "${FOREST_DENSE_MESH_DIR}/preview/pointcloud.ply" ]; then
+    echo "ERROR: Dense Forest preview pointcloud could not be resolved."
+    exit 1
+fi
+
+echo "      pointcloud.ply found."
+
+
+# ============================================================
+# 6. Link upstream ROS packages into this catkin workspace
+# ============================================================
+
+echo "[6/7] Creating simulator package links..."
 
 PACKAGES=(
     joystick_drivers
@@ -133,7 +164,7 @@ for pkg in "${PACKAGES[@]}"; do
         exit 1
     fi
 
-    # Do not overwrite the VGN-owned packages.
+    # Do not overwrite VGN-owned packages.
     if [ -L "${TARGET}" ]; then
         rm "${TARGET}"
     elif [ -e "${TARGET}" ]; then
@@ -147,10 +178,10 @@ done
 
 
 # ============================================================
-# 6. Finish
+# 7. Finish
 # ============================================================
 
-echo "[6/6] Setup complete."
+echo "[7/7] Setup complete."
 echo
 echo "Gazebo Small City models are located at:"
 echo "  ${CITY_REPO}/models"
