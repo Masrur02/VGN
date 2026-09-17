@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+
 set -euo pipefail
 
 # ============================================================
@@ -11,27 +12,57 @@ SIM_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SRC_DIR="${SIM_ROOT}/src"
 UPSTREAM_DIR="${SIM_ROOT}/upstream_simulator"
 EXTERNAL_DIR="${SIM_ROOT}/external"
+
 CITY_REPO="${EXTERNAL_DIR}/gazebo_models_worlds_collection"
 
 UPSTREAM_URL="https://github.com/HongbiaoZ/autonomous_exploration_development_environment.git"
 CITY_URL="https://github.com/leonhartyao/gazebo_models_worlds_collection.git"
 
-COLLISION_PATCH="${SCRIPT_DIR}/robot_collision.patch"
-RGBD_PATCH="${SCRIPT_DIR}/rgbd_camera.patch"
+mkdir -p "${SRC_DIR}"
+mkdir -p "${EXTERNAL_DIR}"
 
 
-echo "============================================================"
-echo " VGN ROS1 Simulator Setup"
-echo "============================================================"
-echo "Simulation root: ${SIM_ROOT}"
+# ============================================================
+# Helper: safely apply a patch
+# ============================================================
+
+apply_patch_safe()
+{
+    local patch_file="$1"
+    local repo_dir="$2"
+
+    if [ ! -f "${patch_file}" ]; then
+        echo "[ERROR] Patch not found:"
+        echo "        ${patch_file}"
+        exit 1
+    fi
+
+    if git -C "${repo_dir}" apply --check "${patch_file}" >/dev/null 2>&1; then
+
+        echo "Applying $(basename "${patch_file}")..."
+        git -C "${repo_dir}" apply "${patch_file}"
+
+    elif git -C "${repo_dir}" apply --reverse --check "${patch_file}" >/dev/null 2>&1; then
+
+        echo "$(basename "${patch_file}") already applied. Skipping."
+
+    else
+
+        echo "[ERROR] Cannot apply patch:"
+        echo "        ${patch_file}"
+        echo
+        git -C "${repo_dir}" apply --check "${patch_file}" || true
+        exit 1
+    fi
+}
+
+
+# ============================================================
+# 1. System dependencies
+# ============================================================
+
 echo
-
-
-# ============================================================
-# 1. Check / install system dependencies
-# ============================================================
-
-echo "[1/10] Checking system dependencies..."
+echo "[1/11] Checking system dependencies..."
 
 REQUIRED_PACKAGES=(
     git
@@ -48,66 +79,55 @@ REQUIRED_PACKAGES=(
 MISSING_PACKAGES=()
 
 for pkg in "${REQUIRED_PACKAGES[@]}"; do
+
     if ! dpkg -s "${pkg}" >/dev/null 2>&1; then
         MISSING_PACKAGES+=("${pkg}")
     fi
+
 done
 
-if [ ${#MISSING_PACKAGES[@]} -gt 0 ]; then
+if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
 
-    echo "      Missing packages:"
-    printf '        - %s\n' "${MISSING_PACKAGES[@]}"
-
-    echo "      Installing missing packages..."
+    echo "Installing missing packages:"
+    printf '  %s\n' "${MISSING_PACKAGES[@]}"
 
     if [ "$(id -u)" -eq 0 ]; then
-
         apt-get update
         apt-get install -y "${MISSING_PACKAGES[@]}"
-
-    elif command -v sudo >/dev/null 2>&1; then
-
+    else
         sudo apt-get update
         sudo apt-get install -y "${MISSING_PACKAGES[@]}"
-
-    else
-
-        echo "ERROR: Root or sudo privileges are required."
-        echo
-        echo "Please install the following packages manually:"
-        printf '  %s\n' "${MISSING_PACKAGES[@]}"
-        exit 1
-
     fi
 
 else
-    echo "      All required system dependencies are installed."
-fi
 
-echo
+    echo "All required system dependencies are already installed."
+
+fi
 
 
 # ============================================================
 # 2. Clone upstream simulator
 # ============================================================
 
-mkdir -p "${EXTERNAL_DIR}"
-mkdir -p "${SRC_DIR}"
+echo
+echo "[2/11] Setting up upstream simulator..."
 
-if [ ! -d "${UPSTREAM_DIR}/.git" ]; then
+if [ -d "${UPSTREAM_DIR}/.git" ]; then
 
-    echo "[2/10] Cloning upstream simulator..."
+    echo "Upstream simulator already exists. Skipping clone."
 
-    rm -rf "${UPSTREAM_DIR}"
+elif [ -e "${UPSTREAM_DIR}" ]; then
+
+    echo "[ERROR] ${UPSTREAM_DIR} exists but is not a Git repository."
+    exit 1
+
+else
 
     git clone \
         --branch noetic \
         "${UPSTREAM_URL}" \
         "${UPSTREAM_DIR}"
-
-else
-
-    echo "[2/10] Upstream simulator already exists. Skipping clone."
 
 fi
 
@@ -116,231 +136,182 @@ fi
 # 3. Download upstream simulation environments
 # ============================================================
 
-echo "[3/10] Checking simulation environments..."
+echo
+echo "[3/11] Checking simulation environments..."
 
 MESH_DIR="${UPSTREAM_DIR}/src/vehicle_simulator/mesh"
 FOREST_POINTCLOUD="${MESH_DIR}/forest/preview/pointcloud.ply"
 
-if [ ! -f "${FOREST_POINTCLOUD}" ]; then
+if [ -f "${FOREST_POINTCLOUD}" ]; then
 
-    echo "      Simulation environments not found."
-    echo "      Downloading upstream environments..."
+    echo "Simulation environments already installed."
+
+else
+
+    echo "Downloading upstream simulation environments..."
 
     if [ ! -f "${MESH_DIR}/download_environments.sh" ]; then
-        echo "ERROR: Environment download script not found:"
-        echo "  ${MESH_DIR}/download_environments.sh"
+        echo "[ERROR] Environment download script not found:"
+        echo "        ${MESH_DIR}/download_environments.sh"
         exit 1
     fi
 
     (
         cd "${MESH_DIR}"
-        bash download_environments.sh
+        bash ./download_environments.sh
     )
 
-    if [ ! -f "${FOREST_POINTCLOUD}" ]; then
-        echo "ERROR: Simulation environment download/extraction failed."
-        echo "Expected file:"
-        echo "  ${FOREST_POINTCLOUD}"
-        exit 1
-    fi
+fi
 
-    echo "      Simulation environments installed."
+if [ ! -f "${FOREST_POINTCLOUD}" ]; then
 
-else
-
-    echo "      Simulation environments already installed."
+    echo "[ERROR] Forest point cloud was not installed correctly:"
+    echo "        ${FOREST_POINTCLOUD}"
+    exit 1
 
 fi
 
 
 # ============================================================
-# 4. Clone Small City / Gazebo model collection
+# 4. Clone Small City assets
 # ============================================================
 
-if [ ! -d "${CITY_REPO}/.git" ]; then
+echo
+echo "[4/11] Setting up Small City assets..."
 
-    echo "[4/10] Cloning Gazebo models/worlds collection..."
+if [ -d "${CITY_REPO}/.git" ]; then
 
-    rm -rf "${CITY_REPO}"
+    echo "Small City repository already exists. Skipping clone."
+
+elif [ -e "${CITY_REPO}" ]; then
+
+    echo "[ERROR] ${CITY_REPO} exists but is not a Git repository."
+    exit 1
+
+else
 
     git clone \
         "${CITY_URL}" \
         "${CITY_REPO}"
 
-else
-
-    echo "[4/10] Gazebo models/worlds collection already exists."
-
 fi
 
 
 # ============================================================
-# Helper: safely apply patches
+# 5. Robot collision patch
 # ============================================================
 
-apply_patch_safe() {
-
-    local patch_file="$1"
-    local patch_name="$2"
-
-    if [ ! -f "${patch_file}" ]; then
-
-        echo "ERROR: ${patch_name} patch not found:"
-        echo "  ${patch_file}"
-        exit 1
-
-    fi
-
-    if git -C "${UPSTREAM_DIR}" apply --check "${patch_file}" 2>/dev/null; then
-
-        git -C "${UPSTREAM_DIR}" apply "${patch_file}"
-        echo "      ${patch_name} patch applied."
-
-    elif git -C "${UPSTREAM_DIR}" apply --reverse --check "${patch_file}" 2>/dev/null; then
-
-        echo "      ${patch_name} patch already applied."
-
-    else
-
-        echo "ERROR: ${patch_name} patch cannot be applied cleanly."
-        echo "The upstream simulator version may have changed."
-        exit 1
-
-    fi
-}
-
-
-# ============================================================
-# 5. Apply collision-sensor modification
-# ============================================================
-
-echo "[5/10] Checking collision patch..."
+echo
+echo "[5/11] Applying robot collision patch..."
 
 apply_patch_safe \
-    "${COLLISION_PATCH}" \
-    "Collision"
+    "${SCRIPT_DIR}/robot_collision.patch" \
+    "${UPSTREAM_DIR}"
 
 
 # ============================================================
-# 6. Apply RGB-D camera modification
+# 6. RGB-D camera + TF patch
 # ============================================================
 
-echo "[6/10] Checking RGB-D camera patch..."
+echo
+echo "[6/11] Applying RGB-D camera patch..."
 
 apply_patch_safe \
-    "${RGBD_PATCH}" \
-    "RGB-D camera"
+    "${SCRIPT_DIR}/rgbd_camera.patch" \
+    "${UPSTREAM_DIR}"
 
 
 # ============================================================
-# 7. Install custom worlds and launch files
+# 7. Vehicle pose-reset patch
 # ============================================================
 
-echo "[7/10] Installing simulation additions..."
+echo
+echo "[7/11] Applying vehicle pose reset patch..."
 
-# Dense Forest world
-if [ ! -f "${SCRIPT_DIR}/forest_dense.world" ]; then
-    echo "ERROR: Missing Dense Forest world:"
-    echo "  ${SCRIPT_DIR}/forest_dense.world"
-    exit 1
-fi
+apply_patch_safe \
+    "${SCRIPT_DIR}/vehicle_reset.patch" \
+    "${UPSTREAM_DIR}"
 
-cp \
+
+# ============================================================
+# 8. Install custom worlds / launch files
+# ============================================================
+
+echo
+echo "[8/11] Installing custom worlds and launch files..."
+
+VEHICLE_SIM_DIR="${UPSTREAM_DIR}/src/vehicle_simulator"
+
+mkdir -p "${VEHICLE_SIM_DIR}/world"
+mkdir -p "${VEHICLE_SIM_DIR}/launch"
+
+
+# Forest Dense world
+cp -f \
     "${SCRIPT_DIR}/forest_dense.world" \
-    "${UPSTREAM_DIR}/src/vehicle_simulator/world/forest_dense.world"
+    "${VEHICLE_SIM_DIR}/world/forest_dense.world"
 
 
-# Dense Forest launch
-if [ ! -f "${SCRIPT_DIR}/system_forest.launch" ]; then
-    echo "ERROR: Missing Forest launch override:"
-    echo "  ${SCRIPT_DIR}/system_forest.launch"
-    exit 1
-fi
-
-cp \
+# Forest launch override
+cp -f \
     "${SCRIPT_DIR}/system_forest.launch" \
-    "${UPSTREAM_DIR}/src/vehicle_simulator/launch/system_forest.launch"
+    "${VEHICLE_SIM_DIR}/launch/system_forest.launch"
 
 
 # Small City world
 if [ ! -f "${CITY_REPO}/worlds/small_city.world" ]; then
-    echo "ERROR: Small City world not found:"
-    echo "  ${CITY_REPO}/worlds/small_city.world"
+
+    echo "[ERROR] Small City world not found:"
+    echo "        ${CITY_REPO}/worlds/small_city.world"
     exit 1
+
 fi
 
-cp \
+cp -f \
     "${CITY_REPO}/worlds/small_city.world" \
-    "${UPSTREAM_DIR}/src/vehicle_simulator/world/small_city.world"
+    "${VEHICLE_SIM_DIR}/world/small_city.world"
 
 
-# Small City launch
-if [ ! -f "${SCRIPT_DIR}/system_small_city.launch" ]; then
-    echo "ERROR: Missing Small City launch override:"
-    echo "  ${SCRIPT_DIR}/system_small_city.launch"
-    exit 1
-fi
-
-cp \
+# Small City launch override
+cp -f \
     "${SCRIPT_DIR}/system_small_city.launch" \
-    "${UPSTREAM_DIR}/src/vehicle_simulator/launch/system_small_city.launch"
-
-echo "      Custom simulation files installed."
+    "${VEHICLE_SIM_DIR}/launch/system_small_city.launch"
 
 
 # ============================================================
-# 8. Create Dense Forest preview-map link
+# 9. Forest Dense preview point cloud
 # ============================================================
 
-echo "[8/10] Creating Dense Forest preview-map link..."
+echo
+echo "[9/11] Setting up forest_dense preview point cloud..."
 
-FOREST_PREVIEW="${MESH_DIR}/forest/preview"
-FOREST_DENSE_DIR="${MESH_DIR}/forest_dense"
-FOREST_DENSE_PREVIEW="${FOREST_DENSE_DIR}/preview"
+FOREST_DENSE_MESH="${VEHICLE_SIM_DIR}/mesh/forest_dense"
 
-if [ ! -f "${FOREST_PREVIEW}/pointcloud.ply" ]; then
+mkdir -p "${FOREST_DENSE_MESH}"
 
-    echo "ERROR: Forest preview pointcloud not found:"
-    echo "  ${FOREST_PREVIEW}/pointcloud.ply"
-    exit 1
-
-fi
-
-mkdir -p "${FOREST_DENSE_DIR}"
-
-if [ -L "${FOREST_DENSE_PREVIEW}" ]; then
-
-    rm -f "${FOREST_DENSE_PREVIEW}"
-
-elif [ -e "${FOREST_DENSE_PREVIEW}" ]; then
-
-    echo "ERROR: Dense Forest preview path already exists"
-    echo "and is not a symbolic link:"
-    echo "  ${FOREST_DENSE_PREVIEW}"
-    exit 1
-
-fi
+rm -rf "${FOREST_DENSE_MESH}/preview"
 
 ln -s \
     ../forest/preview \
-    "${FOREST_DENSE_PREVIEW}"
+    "${FOREST_DENSE_MESH}/preview"
 
-if [ ! -f "${FOREST_DENSE_PREVIEW}/pointcloud.ply" ]; then
 
-    echo "ERROR: Dense Forest preview pointcloud could not be resolved."
+if [ ! -f "${FOREST_DENSE_MESH}/preview/pointcloud.ply" ]; then
+
+    echo "[ERROR] forest_dense preview point cloud link failed."
     exit 1
 
 fi
 
-echo "      Dense Forest preview -> Forest preview"
-echo "      pointcloud.ply found."
+echo "forest_dense preview point cloud ready."
 
 
 # ============================================================
-# 9. Link upstream ROS packages into catkin workspace
+# 10. Link upstream ROS packages into this catkin workspace
 # ============================================================
 
-echo "[9/10] Creating simulator package links..."
+echo
+echo "[10/11] Creating ROS package links..."
 
 PACKAGES=(
     joystick_drivers
@@ -358,85 +329,43 @@ PACKAGES=(
 
 for pkg in "${PACKAGES[@]}"; do
 
-    SOURCE="${UPSTREAM_DIR}/src/${pkg}"
-    TARGET="${SRC_DIR}/${pkg}"
+    SOURCE_PATH="${UPSTREAM_DIR}/src/${pkg}"
+    DEST_PATH="${SRC_DIR}/${pkg}"
 
-    if [ ! -e "${SOURCE}" ]; then
-
-        echo "ERROR: Missing upstream package:"
-        echo "  ${SOURCE}"
+    if [ ! -e "${SOURCE_PATH}" ]; then
+        echo "[ERROR] Upstream package not found:"
+        echo "        ${SOURCE_PATH}"
         exit 1
-
     fi
 
-    # Remove previous simulator symlinks.
-    if [ -L "${TARGET}" ]; then
-
-        rm -f "${TARGET}"
-
-    # Do not overwrite VGN-owned packages/directories.
-    elif [ -e "${TARGET}" ]; then
-
-        echo "ERROR: ${TARGET} already exists and is not a symlink."
+    if [ -L "${DEST_PATH}" ]; then
+        rm -f "${DEST_PATH}"
+    elif [ -e "${DEST_PATH}" ]; then
+        echo "[ERROR] Destination already exists and is not a symlink:"
+        echo "        ${DEST_PATH}"
         exit 1
-
     fi
 
     ln -s \
-        "../upstream_simulator/src/${pkg}" \
-        "${TARGET}"
+        "${SOURCE_PATH}" \
+        "${DEST_PATH}"
 
 done
 
-echo "      Simulator package links created."
-
 
 # ============================================================
-# 10. Finish
+# 11. Done
 # ============================================================
 
 echo
-echo "[10/10] Setup complete."
+echo "[11/11] Setup complete."
 echo
-
-echo "RGB-D camera topics:"
-echo "  /rgbd_camera/color/image"
-echo "  /rgbd_camera/color/camera_info"
-echo "  /rgbd_camera/depth/image"
-echo "  /rgbd_camera/depth/camera_info"
-echo "  /rgbd_camera/depth/points"
+echo "Simulator workspace:"
+echo "  ${SIM_ROOT}"
 echo
-
-echo "Gazebo Small City models:"
-echo "  ${CITY_REPO}/models"
-echo
-
-echo "Before running Small City:"
-echo
-echo "  source ${SCRIPT_DIR}/setup_gazebo_env.sh"
-echo
-
-echo "Build the ROS1 workspace with:"
-echo
-echo "  source /opt/ros/noetic/setup.bash"
+echo "Next:"
 echo "  cd ${SIM_ROOT}"
+echo "  source /opt/ros/noetic/setup.bash"
 echo "  catkin build"
 echo "  source devel/setup.bash"
 echo
-
-echo "Dense Forest:"
-echo
-echo "  roslaunch vehicle_simulator system_forest.launch \\"
-echo "    world_name:=forest_dense \\"
-echo "    use_local_planner:=false \\"
-echo "    gazebo_gui:=true"
-echo
-
-echo "Small City:"
-echo
-echo "  source ${SCRIPT_DIR}/setup_gazebo_env.sh"
-echo "  roslaunch vehicle_simulator system_small_city.launch \\"
-echo "    use_local_planner:=false"
-echo
-
-echo "============================================================"
