@@ -29,12 +29,21 @@ CITY_URL="https://github.com/leonhartyao/gazebo_models_worlds_collection.git"
 # Pinned versions for reproducibility
 # ============================================================
 
-# Original simulator base used for the forest setup.
+# Original simulator base used for Forest experiments.
 UPSTREAM_BRANCH="noetic-rgbd-camera"
 UPSTREAM_COMMIT="77344cc9d81efa03d1025f811f50cf8adcf04d42"
 
 # Small City assets.
 CITY_COMMIT="cce115b82691b7c529a02f47e5efa391145a4ca1"
+
+
+# ============================================================
+# Simulation environment archive
+# ============================================================
+
+# Original environment archive referenced by the upstream
+# autonomous exploration simulator.
+ENV_GDRIVE_ID="1GMT8tptb3nAb87F8eFfmIgjma6Bu0reV"
 
 
 mkdir -p "${SRC_DIR}"
@@ -51,11 +60,9 @@ apply_patch_safe()
     local repo_dir="$2"
 
     if [ ! -f "${patch_file}" ]; then
-
         echo "[ERROR] Patch not found:"
         echo "        ${patch_file}"
         exit 1
-
     fi
 
     # Patch has not yet been applied.
@@ -67,7 +74,7 @@ apply_patch_safe()
         git -C "${repo_dir}" apply \
             "${patch_file}"
 
-    # Patch is already present in the working tree/base revision.
+    # Patch is already present.
     elif git -C "${repo_dir}" apply \
         --reverse \
         --check "${patch_file}" >/dev/null 2>&1; then
@@ -80,11 +87,11 @@ apply_patch_safe()
         echo "        ${patch_file}"
         echo
         echo "Patch check output:"
+
         git -C "${repo_dir}" apply \
             --check "${patch_file}" || true
 
         exit 1
-
     fi
 }
 
@@ -103,6 +110,7 @@ REQUIRED_PACKAGES=(
     pkg-config
     build-essential
     libusb-dev
+    python3-pip
     python3-tk
     python3-catkin-tools
     ros-noetic-gazebo-plugins
@@ -174,12 +182,14 @@ if [ -d "${UPSTREAM_DIR}/.git" ]; then
             echo "Current : ${CURRENT_COMMIT}"
             echo "Required: ${UPSTREAM_COMMIT}"
             echo
-            echo "Remove upstream_simulator and rerun setup"
-            echo "for a clean installation."
+            echo "Remove:"
+            echo "  ${UPSTREAM_DIR}"
+            echo
+            echo "and rerun this script."
 
             exit 1
-
         fi
+
 
         echo "Fetching upstream repository..."
 
@@ -229,7 +239,7 @@ fi
 
 
 # ============================================================
-# 3. Download upstream simulation environments
+# 3. Download simulation environments
 # ============================================================
 
 echo
@@ -239,6 +249,8 @@ MESH_DIR="${UPSTREAM_DIR}/src/vehicle_simulator/mesh"
 
 FOREST_POINTCLOUD="${MESH_DIR}/forest/preview/pointcloud.ply"
 
+ENV_ARCHIVE="${MESH_DIR}/simulation_environments.zip"
+
 
 if [ -f "${FOREST_POINTCLOUD}" ]; then
 
@@ -246,21 +258,53 @@ if [ -f "${FOREST_POINTCLOUD}" ]; then
 
 else
 
-    echo "Downloading upstream simulation environments..."
+    echo "Simulation environments not found."
+    echo "Downloading simulation environments..."
 
-    DOWNLOAD_SCRIPT="${MESH_DIR}/download_environments.sh"
+    # The download script in the pinned upstream commit uses
+    # an outdated Google Drive filename-scraping method.
+    # gdown is used here with the same original file ID.
 
-    if [ ! -f "${DOWNLOAD_SCRIPT}" ]; then
+    if ! python3 -c "import gdown" >/dev/null 2>&1; then
 
-        echo "[ERROR] Environment download script not found:"
-        echo "        ${DOWNLOAD_SCRIPT}"
+        echo "Installing gdown..."
+
+        python3 -m pip install \
+            --no-cache-dir \
+            gdown
+
+    fi
+
+
+    rm -f "${ENV_ARCHIVE}"
+
+
+    echo "Downloading environment archive..."
+
+    python3 -m gdown \
+        "${ENV_GDRIVE_ID}" \
+        -O "${ENV_ARCHIVE}"
+
+
+    if [ ! -s "${ENV_ARCHIVE}" ]; then
+
+        echo "[ERROR] Simulation environment download failed:"
+        echo "        ${ENV_ARCHIVE}"
         exit 1
 
     fi
 
+
+    echo "Extracting simulation environments..."
+
     (
         cd "${MESH_DIR}"
-        bash ./download_environments.sh
+
+        unzip -o \
+            "${ENV_ARCHIVE}"
+
+        rm -f \
+            "${ENV_ARCHIVE}"
     )
 
 fi
@@ -273,6 +317,8 @@ if [ ! -f "${FOREST_POINTCLOUD}" ]; then
     exit 1
 
 fi
+
+echo "Simulation environments ready."
 
 
 # ============================================================
@@ -307,7 +353,6 @@ if [ -d "${CITY_REPO}/.git" ]; then
             echo "Required: ${CITY_COMMIT}"
 
             exit 1
-
         fi
 
 
@@ -368,7 +413,7 @@ apply_patch_safe \
 
 
 # ============================================================
-# 6. RGB-D camera / TF patch
+# 6. RGB-D camera + TF patch
 # ============================================================
 
 echo
@@ -380,7 +425,7 @@ apply_patch_safe \
 
 
 # ============================================================
-# 7. Vehicle pose-reset patch
+# 7. Vehicle pose reset patch
 # ============================================================
 
 echo
@@ -492,7 +537,7 @@ FOREST_DENSE_MESH="${VEHICLE_SIM_DIR}/mesh/forest_dense"
 mkdir -p "${FOREST_DENSE_MESH}"
 
 
-# forest_dense uses the same terrain geometry/preview cloud
+# forest_dense uses the same terrain preview cloud
 # as the downloaded forest environment.
 rm -rf "${FOREST_DENSE_MESH}/preview"
 
