@@ -43,7 +43,7 @@ CITY_COMMIT="cce115b82691b7c529a02f47e5efa391145a4ca1"
 
 # Original environment archive referenced by the upstream
 # autonomous exploration simulator.
-ENV_GDRIVE_ID="1GMT8tptb3nAb87F8eFfmIgjma6Bu0reV"
+ENV_GDRIVE_ID="1V4MWCD3qYLr3RFLLATbqAh_lXKcCU39C"
 
 
 mkdir -p "${SRC_DIR}"
