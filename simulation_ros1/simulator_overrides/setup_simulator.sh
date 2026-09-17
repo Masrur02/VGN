@@ -19,6 +19,7 @@ CITY_URL="https://github.com/leonhartyao/gazebo_models_worlds_collection.git"
 COLLISION_PATCH="${SCRIPT_DIR}/robot_collision.patch"
 RGBD_PATCH="${SCRIPT_DIR}/rgbd_camera.patch"
 
+
 echo "============================================================"
 echo " VGN ROS1 Simulator Setup"
 echo "============================================================"
@@ -72,6 +73,9 @@ if [ ${#MISSING_PACKAGES[@]} -gt 0 ]; then
     else
 
         echo "ERROR: Root or sudo privileges are required."
+        echo
+        echo "Please install the following packages manually:"
+        printf '  %s\n' "${MISSING_PACKAGES[@]}"
         exit 1
 
     fi
@@ -102,7 +106,9 @@ if [ ! -d "${UPSTREAM_DIR}/.git" ]; then
         "${UPSTREAM_DIR}"
 
 else
+
     echo "[2/10] Upstream simulator already exists. Skipping clone."
+
 fi
 
 
@@ -132,8 +138,8 @@ if [ ! -f "${FOREST_POINTCLOUD}" ]; then
     )
 
     if [ ! -f "${FOREST_POINTCLOUD}" ]; then
-        echo "ERROR: Environment download/extraction failed."
-        echo "Expected:"
+        echo "ERROR: Simulation environment download/extraction failed."
+        echo "Expected file:"
         echo "  ${FOREST_POINTCLOUD}"
         exit 1
     fi
@@ -141,7 +147,9 @@ if [ ! -f "${FOREST_POINTCLOUD}" ]; then
     echo "      Simulation environments installed."
 
 else
+
     echo "      Simulation environments already installed."
+
 fi
 
 
@@ -160,12 +168,14 @@ if [ ! -d "${CITY_REPO}/.git" ]; then
         "${CITY_REPO}"
 
 else
+
     echo "[4/10] Gazebo models/worlds collection already exists."
+
 fi
 
 
 # ============================================================
-# Helper: apply patch safely / idempotently
+# Helper: safely apply patches
 # ============================================================
 
 apply_patch_safe() {
@@ -174,9 +184,11 @@ apply_patch_safe() {
     local patch_name="$2"
 
     if [ ! -f "${patch_file}" ]; then
+
         echo "ERROR: ${patch_name} patch not found:"
         echo "  ${patch_file}"
         exit 1
+
     fi
 
     if git -C "${UPSTREAM_DIR}" apply --check "${patch_file}" 2>/dev/null; then
@@ -226,17 +238,54 @@ apply_patch_safe \
 
 echo "[7/10] Installing simulation additions..."
 
+# Dense Forest world
+if [ ! -f "${SCRIPT_DIR}/forest_dense.world" ]; then
+    echo "ERROR: Missing Dense Forest world:"
+    echo "  ${SCRIPT_DIR}/forest_dense.world"
+    exit 1
+fi
+
 cp \
     "${SCRIPT_DIR}/forest_dense.world" \
     "${UPSTREAM_DIR}/src/vehicle_simulator/world/forest_dense.world"
+
+
+# Dense Forest launch
+if [ ! -f "${SCRIPT_DIR}/system_forest.launch" ]; then
+    echo "ERROR: Missing Forest launch override:"
+    echo "  ${SCRIPT_DIR}/system_forest.launch"
+    exit 1
+fi
+
+cp \
+    "${SCRIPT_DIR}/system_forest.launch" \
+    "${UPSTREAM_DIR}/src/vehicle_simulator/launch/system_forest.launch"
+
+
+# Small City world
+if [ ! -f "${CITY_REPO}/worlds/small_city.world" ]; then
+    echo "ERROR: Small City world not found:"
+    echo "  ${CITY_REPO}/worlds/small_city.world"
+    exit 1
+fi
 
 cp \
     "${CITY_REPO}/worlds/small_city.world" \
     "${UPSTREAM_DIR}/src/vehicle_simulator/world/small_city.world"
 
+
+# Small City launch
+if [ ! -f "${SCRIPT_DIR}/system_small_city.launch" ]; then
+    echo "ERROR: Missing Small City launch override:"
+    echo "  ${SCRIPT_DIR}/system_small_city.launch"
+    exit 1
+fi
+
 cp \
     "${SCRIPT_DIR}/system_small_city.launch" \
     "${UPSTREAM_DIR}/src/vehicle_simulator/launch/system_small_city.launch"
+
+echo "      Custom simulation files installed."
 
 
 # ============================================================
@@ -250,9 +299,11 @@ FOREST_DENSE_DIR="${MESH_DIR}/forest_dense"
 FOREST_DENSE_PREVIEW="${FOREST_DENSE_DIR}/preview"
 
 if [ ! -f "${FOREST_PREVIEW}/pointcloud.ply" ]; then
+
     echo "ERROR: Forest preview pointcloud not found:"
     echo "  ${FOREST_PREVIEW}/pointcloud.ply"
     exit 1
+
 fi
 
 mkdir -p "${FOREST_DENSE_DIR}"
@@ -263,8 +314,9 @@ if [ -L "${FOREST_DENSE_PREVIEW}" ]; then
 
 elif [ -e "${FOREST_DENSE_PREVIEW}" ]; then
 
-    echo "ERROR: ${FOREST_DENSE_PREVIEW} already exists"
-    echo "and is not a symbolic link."
+    echo "ERROR: Dense Forest preview path already exists"
+    echo "and is not a symbolic link:"
+    echo "  ${FOREST_DENSE_PREVIEW}"
     exit 1
 
 fi
@@ -274,8 +326,10 @@ ln -s \
     "${FOREST_DENSE_PREVIEW}"
 
 if [ ! -f "${FOREST_DENSE_PREVIEW}/pointcloud.ply" ]; then
+
     echo "ERROR: Dense Forest preview pointcloud could not be resolved."
     exit 1
+
 fi
 
 echo "      Dense Forest preview -> Forest preview"
@@ -308,15 +362,19 @@ for pkg in "${PACKAGES[@]}"; do
     TARGET="${SRC_DIR}/${pkg}"
 
     if [ ! -e "${SOURCE}" ]; then
+
         echo "ERROR: Missing upstream package:"
         echo "  ${SOURCE}"
         exit 1
+
     fi
 
+    # Remove previous simulator symlinks.
     if [ -L "${TARGET}" ]; then
 
-        rm "${TARGET}"
+        rm -f "${TARGET}"
 
+    # Do not overwrite VGN-owned packages/directories.
     elif [ -e "${TARGET}" ]; then
 
         echo "ERROR: ${TARGET} already exists and is not a symlink."
@@ -330,13 +388,17 @@ for pkg in "${PACKAGES[@]}"; do
 
 done
 
+echo "      Simulator package links created."
+
 
 # ============================================================
 # 10. Finish
 # ============================================================
 
+echo
 echo "[10/10] Setup complete."
 echo
+
 echo "RGB-D camera topics:"
 echo "  /rgbd_camera/color/image"
 echo "  /rgbd_camera/color/camera_info"
@@ -344,18 +406,37 @@ echo "  /rgbd_camera/depth/image"
 echo "  /rgbd_camera/depth/camera_info"
 echo "  /rgbd_camera/depth/points"
 echo
+
 echo "Gazebo Small City models:"
 echo "  ${CITY_REPO}/models"
 echo
+
 echo "Before running Small City:"
 echo
 echo "  source ${SCRIPT_DIR}/setup_gazebo_env.sh"
 echo
-echo "Build ROS1 workspace:"
+
+echo "Build the ROS1 workspace with:"
 echo
 echo "  source /opt/ros/noetic/setup.bash"
 echo "  cd ${SIM_ROOT}"
 echo "  catkin build"
 echo "  source devel/setup.bash"
 echo
+
+echo "Dense Forest:"
+echo
+echo "  roslaunch vehicle_simulator system_forest.launch \\"
+echo "    world_name:=forest_dense \\"
+echo "    use_local_planner:=false \\"
+echo "    gazebo_gui:=true"
+echo
+
+echo "Small City:"
+echo
+echo "  source ${SCRIPT_DIR}/setup_gazebo_env.sh"
+echo "  roslaunch vehicle_simulator system_small_city.launch \\"
+echo "    use_local_planner:=false"
+echo
+
 echo "============================================================"
