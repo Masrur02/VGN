@@ -2,6 +2,7 @@
 
 set -euo pipefail
 
+
 # ============================================================
 # Paths
 # ============================================================
@@ -15,15 +16,33 @@ EXTERNAL_DIR="${SIM_ROOT}/external"
 
 CITY_REPO="${EXTERNAL_DIR}/gazebo_models_worlds_collection"
 
+
+# ============================================================
+# Repositories
+# ============================================================
+
 UPSTREAM_URL="https://github.com/HongbiaoZ/autonomous_exploration_development_environment.git"
 CITY_URL="https://github.com/leonhartyao/gazebo_models_worlds_collection.git"
+
+
+# ============================================================
+# Pinned versions for reproducibility
+# ============================================================
+
+# Original simulator base used for the forest setup.
+UPSTREAM_BRANCH="noetic-rgbd-camera"
+UPSTREAM_COMMIT="77344cc9d81efa03d1025f811f50cf8adcf04d42"
+
+# Small City assets.
+CITY_COMMIT="cce115b82691b7c529a02f47e5efa391145a4ca1"
+
 
 mkdir -p "${SRC_DIR}"
 mkdir -p "${EXTERNAL_DIR}"
 
 
 # ============================================================
-# Helper: safely apply a patch
+# Helper: safely apply a Git patch
 # ============================================================
 
 apply_patch_safe()
@@ -32,27 +51,40 @@ apply_patch_safe()
     local repo_dir="$2"
 
     if [ ! -f "${patch_file}" ]; then
+
         echo "[ERROR] Patch not found:"
         echo "        ${patch_file}"
         exit 1
+
     fi
 
-    if git -C "${repo_dir}" apply --check "${patch_file}" >/dev/null 2>&1; then
+    # Patch has not yet been applied.
+    if git -C "${repo_dir}" apply \
+        --check "${patch_file}" >/dev/null 2>&1; then
 
         echo "Applying $(basename "${patch_file}")..."
-        git -C "${repo_dir}" apply "${patch_file}"
 
-    elif git -C "${repo_dir}" apply --reverse --check "${patch_file}" >/dev/null 2>&1; then
+        git -C "${repo_dir}" apply \
+            "${patch_file}"
 
-        echo "$(basename "${patch_file}") already applied. Skipping."
+    # Patch is already present in the working tree/base revision.
+    elif git -C "${repo_dir}" apply \
+        --reverse \
+        --check "${patch_file}" >/dev/null 2>&1; then
+
+        echo "$(basename "${patch_file}") already applied/present. Skipping."
 
     else
 
         echo "[ERROR] Cannot apply patch:"
         echo "        ${patch_file}"
         echo
-        git -C "${repo_dir}" apply --check "${patch_file}" || true
+        echo "Patch check output:"
+        git -C "${repo_dir}" apply \
+            --check "${patch_file}" || true
+
         exit 1
+
     fi
 }
 
@@ -86,17 +118,22 @@ for pkg in "${REQUIRED_PACKAGES[@]}"; do
 
 done
 
+
 if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
 
     echo "Installing missing packages:"
     printf '  %s\n' "${MISSING_PACKAGES[@]}"
 
     if [ "$(id -u)" -eq 0 ]; then
+
         apt-get update
         apt-get install -y "${MISSING_PACKAGES[@]}"
+
     else
+
         sudo apt-get update
         sudo apt-get install -y "${MISSING_PACKAGES[@]}"
+
     fi
 
 else
@@ -107,7 +144,7 @@ fi
 
 
 # ============================================================
-# 2. Clone upstream simulator
+# 2. Clone and pin upstream simulator
 # ============================================================
 
 echo
@@ -115,19 +152,78 @@ echo "[2/11] Setting up upstream simulator..."
 
 if [ -d "${UPSTREAM_DIR}/.git" ]; then
 
-    echo "Upstream simulator already exists. Skipping clone."
+    echo "Upstream simulator repository already exists."
 
-elif [ -e "${UPSTREAM_DIR}" ]; then
+    CURRENT_COMMIT="$(
+        git -C "${UPSTREAM_DIR}" rev-parse HEAD
+    )"
 
-    echo "[ERROR] ${UPSTREAM_DIR} exists but is not a Git repository."
-    exit 1
+    echo "Current upstream commit : ${CURRENT_COMMIT}"
+    echo "Required upstream commit: ${UPSTREAM_COMMIT}"
+
+    if [ "${CURRENT_COMMIT}" != "${UPSTREAM_COMMIT}" ]; then
+
+        if [ -n "$(
+            git -C "${UPSTREAM_DIR}" status --porcelain
+        )" ]; then
+
+            echo
+            echo "[ERROR] Upstream simulator has local changes"
+            echo "        and is not at the required base commit."
+            echo
+            echo "Current : ${CURRENT_COMMIT}"
+            echo "Required: ${UPSTREAM_COMMIT}"
+            echo
+            echo "Remove upstream_simulator and rerun setup"
+            echo "for a clean installation."
+
+            exit 1
+
+        fi
+
+        echo "Fetching upstream repository..."
+
+        git -C "${UPSTREAM_DIR}" fetch \
+            origin \
+            "${UPSTREAM_BRANCH}"
+
+
+        echo "Checking out pinned upstream commit..."
+
+        git -C "${UPSTREAM_DIR}" checkout \
+            --detach \
+            "${UPSTREAM_COMMIT}"
+
+    else
+
+        echo "Correct upstream base commit already present."
+
+    fi
 
 else
 
+    if [ -e "${UPSTREAM_DIR}" ]; then
+
+        echo "[ERROR] ${UPSTREAM_DIR} exists"
+        echo "        but is not a Git repository."
+        exit 1
+
+    fi
+
+
+    echo "Cloning upstream simulator..."
+
     git clone \
-        --branch noetic \
+        --branch "${UPSTREAM_BRANCH}" \
         "${UPSTREAM_URL}" \
         "${UPSTREAM_DIR}"
+
+
+    echo "Checking out pinned upstream commit..."
+
+    git -C "${UPSTREAM_DIR}" checkout \
+        --detach \
+        "${UPSTREAM_COMMIT}"
 
 fi
 
@@ -140,7 +236,9 @@ echo
 echo "[3/11] Checking simulation environments..."
 
 MESH_DIR="${UPSTREAM_DIR}/src/vehicle_simulator/mesh"
+
 FOREST_POINTCLOUD="${MESH_DIR}/forest/preview/pointcloud.ply"
+
 
 if [ -f "${FOREST_POINTCLOUD}" ]; then
 
@@ -150,10 +248,14 @@ else
 
     echo "Downloading upstream simulation environments..."
 
-    if [ ! -f "${MESH_DIR}/download_environments.sh" ]; then
+    DOWNLOAD_SCRIPT="${MESH_DIR}/download_environments.sh"
+
+    if [ ! -f "${DOWNLOAD_SCRIPT}" ]; then
+
         echo "[ERROR] Environment download script not found:"
-        echo "        ${MESH_DIR}/download_environments.sh"
+        echo "        ${DOWNLOAD_SCRIPT}"
         exit 1
+
     fi
 
     (
@@ -162,6 +264,7 @@ else
     )
 
 fi
+
 
 if [ ! -f "${FOREST_POINTCLOUD}" ]; then
 
@@ -173,7 +276,7 @@ fi
 
 
 # ============================================================
-# 4. Clone Small City assets
+# 4. Clone and pin Small City assets
 # ============================================================
 
 echo
@@ -181,18 +284,73 @@ echo "[4/11] Setting up Small City assets..."
 
 if [ -d "${CITY_REPO}/.git" ]; then
 
-    echo "Small City repository already exists. Skipping clone."
+    echo "Small City repository already exists."
 
-elif [ -e "${CITY_REPO}" ]; then
+    CURRENT_CITY_COMMIT="$(
+        git -C "${CITY_REPO}" rev-parse HEAD
+    )"
 
-    echo "[ERROR] ${CITY_REPO} exists but is not a Git repository."
-    exit 1
+    echo "Current Small City commit : ${CURRENT_CITY_COMMIT}"
+    echo "Required Small City commit: ${CITY_COMMIT}"
+
+    if [ "${CURRENT_CITY_COMMIT}" != "${CITY_COMMIT}" ]; then
+
+        if [ -n "$(
+            git -C "${CITY_REPO}" status --porcelain
+        )" ]; then
+
+            echo
+            echo "[ERROR] Small City repository has local changes"
+            echo "        and is not at the required commit."
+            echo
+            echo "Current : ${CURRENT_CITY_COMMIT}"
+            echo "Required: ${CITY_COMMIT}"
+
+            exit 1
+
+        fi
+
+
+        echo "Fetching Small City repository..."
+
+        git -C "${CITY_REPO}" fetch origin
+
+
+        echo "Checking out pinned Small City commit..."
+
+        git -C "${CITY_REPO}" checkout \
+            --detach \
+            "${CITY_COMMIT}"
+
+    else
+
+        echo "Correct Small City commit already present."
+
+    fi
 
 else
+
+    if [ -e "${CITY_REPO}" ]; then
+
+        echo "[ERROR] ${CITY_REPO} exists"
+        echo "        but is not a Git repository."
+        exit 1
+
+    fi
+
+
+    echo "Cloning Small City repository..."
 
     git clone \
         "${CITY_URL}" \
         "${CITY_REPO}"
+
+
+    echo "Checking out pinned Small City commit..."
+
+    git -C "${CITY_REPO}" checkout \
+        --detach \
+        "${CITY_COMMIT}"
 
 fi
 
@@ -210,11 +368,11 @@ apply_patch_safe \
 
 
 # ============================================================
-# 6. RGB-D camera + TF patch
+# 6. RGB-D camera / TF patch
 # ============================================================
 
 echo
-echo "[6/11] Applying RGB-D camera patch..."
+echo "[6/11] Checking RGB-D camera configuration..."
 
 apply_patch_safe \
     "${SCRIPT_DIR}/rgbd_camera.patch" \
@@ -234,7 +392,7 @@ apply_patch_safe \
 
 
 # ============================================================
-# 8. Install custom worlds / launch files
+# 8. Install custom worlds and launch files
 # ============================================================
 
 echo
@@ -246,35 +404,79 @@ mkdir -p "${VEHICLE_SIM_DIR}/world"
 mkdir -p "${VEHICLE_SIM_DIR}/launch"
 
 
+# ------------------------------------------------------------
 # Forest Dense world
-cp -f \
-    "${SCRIPT_DIR}/forest_dense.world" \
-    "${VEHICLE_SIM_DIR}/world/forest_dense.world"
+# ------------------------------------------------------------
 
+FOREST_WORLD_SOURCE="${SCRIPT_DIR}/forest_dense.world"
 
-# Forest launch override
-cp -f \
-    "${SCRIPT_DIR}/system_forest.launch" \
-    "${VEHICLE_SIM_DIR}/launch/system_forest.launch"
+if [ ! -f "${FOREST_WORLD_SOURCE}" ]; then
 
-
-# Small City world
-if [ ! -f "${CITY_REPO}/worlds/small_city.world" ]; then
-
-    echo "[ERROR] Small City world not found:"
-    echo "        ${CITY_REPO}/worlds/small_city.world"
+    echo "[ERROR] forest_dense.world not found:"
+    echo "        ${FOREST_WORLD_SOURCE}"
     exit 1
 
 fi
 
 cp -f \
-    "${CITY_REPO}/worlds/small_city.world" \
+    "${FOREST_WORLD_SOURCE}" \
+    "${VEHICLE_SIM_DIR}/world/forest_dense.world"
+
+
+# ------------------------------------------------------------
+# Forest launch override
+# ------------------------------------------------------------
+
+FOREST_LAUNCH_SOURCE="${SCRIPT_DIR}/system_forest.launch"
+
+if [ ! -f "${FOREST_LAUNCH_SOURCE}" ]; then
+
+    echo "[ERROR] system_forest.launch not found:"
+    echo "        ${FOREST_LAUNCH_SOURCE}"
+    exit 1
+
+fi
+
+cp -f \
+    "${FOREST_LAUNCH_SOURCE}" \
+    "${VEHICLE_SIM_DIR}/launch/system_forest.launch"
+
+
+# ------------------------------------------------------------
+# Small City world
+# ------------------------------------------------------------
+
+CITY_WORLD_SOURCE="${CITY_REPO}/worlds/small_city.world"
+
+if [ ! -f "${CITY_WORLD_SOURCE}" ]; then
+
+    echo "[ERROR] Small City world not found:"
+    echo "        ${CITY_WORLD_SOURCE}"
+    exit 1
+
+fi
+
+cp -f \
+    "${CITY_WORLD_SOURCE}" \
     "${VEHICLE_SIM_DIR}/world/small_city.world"
 
 
+# ------------------------------------------------------------
 # Small City launch override
+# ------------------------------------------------------------
+
+CITY_LAUNCH_SOURCE="${SCRIPT_DIR}/system_small_city.launch"
+
+if [ ! -f "${CITY_LAUNCH_SOURCE}" ]; then
+
+    echo "[ERROR] system_small_city.launch not found:"
+    echo "        ${CITY_LAUNCH_SOURCE}"
+    exit 1
+
+fi
+
 cp -f \
-    "${SCRIPT_DIR}/system_small_city.launch" \
+    "${CITY_LAUNCH_SOURCE}" \
     "${VEHICLE_SIM_DIR}/launch/system_small_city.launch"
 
 
@@ -289,6 +491,9 @@ FOREST_DENSE_MESH="${VEHICLE_SIM_DIR}/mesh/forest_dense"
 
 mkdir -p "${FOREST_DENSE_MESH}"
 
+
+# forest_dense uses the same terrain geometry/preview cloud
+# as the downloaded forest environment.
 rm -rf "${FOREST_DENSE_MESH}/preview"
 
 ln -s \
@@ -296,7 +501,8 @@ ln -s \
     "${FOREST_DENSE_MESH}/preview"
 
 
-if [ ! -f "${FOREST_DENSE_MESH}/preview/pointcloud.ply" ]; then
+if [ ! -f \
+    "${FOREST_DENSE_MESH}/preview/pointcloud.ply" ]; then
 
     echo "[ERROR] forest_dense preview point cloud link failed."
     exit 1
@@ -307,7 +513,7 @@ echo "forest_dense preview point cloud ready."
 
 
 # ============================================================
-# 10. Link upstream ROS packages into this catkin workspace
+# 10. Link upstream ROS packages into catkin workspace
 # ============================================================
 
 echo
@@ -327,24 +533,34 @@ PACKAGES=(
     waypoint_rviz_plugin
 )
 
+
 for pkg in "${PACKAGES[@]}"; do
 
     SOURCE_PATH="${UPSTREAM_DIR}/src/${pkg}"
     DEST_PATH="${SRC_DIR}/${pkg}"
 
     if [ ! -e "${SOURCE_PATH}" ]; then
+
         echo "[ERROR] Upstream package not found:"
         echo "        ${SOURCE_PATH}"
         exit 1
+
     fi
 
+
     if [ -L "${DEST_PATH}" ]; then
+
         rm -f "${DEST_PATH}"
+
     elif [ -e "${DEST_PATH}" ]; then
-        echo "[ERROR] Destination already exists and is not a symlink:"
+
+        echo "[ERROR] Destination already exists"
+        echo "        and is not a symlink:"
         echo "        ${DEST_PATH}"
         exit 1
+
     fi
+
 
     ln -s \
         "${SOURCE_PATH}" \
@@ -358,12 +574,26 @@ done
 # ============================================================
 
 echo
-echo "[11/11] Setup complete."
+echo "============================================================"
+echo "[11/11] Simulator setup complete."
+echo "============================================================"
+echo
+echo "Pinned versions:"
+echo
+echo "  Upstream branch:"
+echo "    ${UPSTREAM_BRANCH}"
+echo
+echo "  Upstream commit:"
+echo "    ${UPSTREAM_COMMIT}"
+echo
+echo "  Small City commit:"
+echo "    ${CITY_COMMIT}"
 echo
 echo "Simulator workspace:"
 echo "  ${SIM_ROOT}"
 echo
 echo "Next:"
+echo
 echo "  cd ${SIM_ROOT}"
 echo "  source /opt/ros/noetic/setup.bash"
 echo "  catkin build"
