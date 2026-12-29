@@ -3,7 +3,9 @@
 </h1>
 
 <p align="center">
-  Md. Al-Masrur Khan,
+  <a href="https://masrur02.github.io/">
+    Md. Al-Masrur Khan
+  </a>,
   <a href="https://mahmoud-a-ali.github.io/">
     Mahmoud Ali
   </a>,
@@ -36,9 +38,6 @@
   <img src="https://img.shields.io/badge/Python-3.10+-blue.svg">
   <img src="https://img.shields.io/badge/PyTorch-2.5.1-orange.svg">
 </p>
-
----
-> Coming soon.
 
 ---
 
